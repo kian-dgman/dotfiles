@@ -1,0 +1,352 @@
+;; ====================================================================
+;; 1. GLOBAL CONFIGURATION & VARIABLES
+;; ====================================================================
+
+(defcfg
+  ;; ------------------------------------------------------------------
+  ;; KEYBOARD SIZE SIMULATION (36-KEY MODE)
+  ;; ------------------------------------------------------------------
+  ;; Set 'block-unmapped-keys' to 'yes' to completely disable any key not 
+  ;; listed in `defsrc`. This forces you to use your layers and combos, 
+  ;; pretending your keyboard only has the ~34 keys defined below.
+  block-unmapped-keys no 
+
+  ;; ------------------------------------------------------------------
+  ;; GENERAL SETTINGS
+  ;; ------------------------------------------------------------------
+  process-unmapped-keys yes   ;; Ensure unmapped keys process correctly alongside remaps
+  log-layer-changes no        ;; Disable layer change logging
+  concurrent-tap-hold yes     ;; Enable simultaneous combos and tap-holds
+  delegate-to-first-layer yes ;; Route transparent keys (_) to the first custom layer
+  chords-v2-min-idle 350      ;; Combo activation idle timeout (ZMK-style require-prior-idle)
+)
+
+(defvar
+  ;; timings in ms using ZMK-like names
+  one-shot-timeout 60000                 ;; 60 seconds
+  tapping-term 280                       ;; Hold duration threshold (higher = fewer false positives for fast typists)
+  quick-tap-ms 175                       ;; Rapid double-tap timeout
+  require-prior-idle 150                 ;; Idle requirement before tap triggers
+  combo-timeout 60                       ;; Combo activation window
+  
+  ;; keys for tap-hold-release-tap-keys-release templates
+  left-side-keys   (q w e r t g x   c v b) ;; Left-hand keys that trigger same-hand tap output (omitting 'b' for alternative fingering)
+  right-side-keys  (y u i o p h m n , . /) ;; Right-hand keys that trigger same-hand tap output
+  home-row-left-keys  (a s d f z)      ;; Left-hand home row mods (plus 'z' for fn)
+  home-row-right-keys (j k l ;)        ;; Right-hand home row mods
+)
+
+;; ====================================================================
+;; 2. LOGIC TEMPLATES
+;; ====================================================================
+
+;; Urob-style timerless home row mod templates
+(deftemplate lhrm (tappingterm tap-key hold-key)  ;; Left hand
+  (tap-hold-release-tap-keys-release $quick-tap-ms $tappingterm (multi $tap-key @tap) $hold-key $left-side-keys $home-row-left-keys)
+)
+
+(deftemplate rhrm (tappingterm tap-key hold-key)  ;; Right hand
+  (tap-hold-release-tap-keys-release $quick-tap-ms $tappingterm (multi $tap-key @tap) $hold-key $right-side-keys $home-row-right-keys)
+)
+
+(deftemplate nomod (tap-key)
+  (multi $tap-key @tap)
+)
+
+;; ====================================================================
+;; 3. ALIASES: UTILITIES & SYSTEM
+;; ====================================================================
+(defalias
+  hyper (multi lctrl lalt lshift lmet) ;; Shorthand for Hyper (Ctrl+Alt+Shift+Super)
+
+  ;; ZMK-style 'require-prior-idle' behavior workaround
+  tap (multi                                             
+    (layer-switch nomods)                                ;; Temporarily disable home row mods
+    (on-idle $require-prior-idle tap-virtualkey to-base) ;; Return to base layer after idle timeout via virtual key
+  )
+)
+
+;; ====================================================================
+;; 4. ALIASES: HOME ROW MODS
+;; ====================================================================
+(defalias
+  a (t! lhrm   $tapping-term        a lmet   )
+  s (t! lhrm   $tapping-term        s lalt   )
+  d (t! lhrm   $tapping-term        d lctrl  )
+  f (t! lhrm   $tapping-term        f lsft   )
+  g (t! nomod  g)
+
+  h (t! nomod  h)
+  j (t! rhrm   $tapping-term        j rsft   )
+  k (t! rhrm   $tapping-term        k rctl   )
+  l (t! rhrm   $tapping-term        l ralt   )
+  ; (t! rhrm   $tapping-term        ; rmet   )
+)
+
+;; ====================================================================
+;; 5. ALIASES: REGULAR TYPING (REQUIRE-PRIOR-IDLE WORKAROUND)
+;; ====================================================================
+(defalias
+  ;; Apply 'require-prior-idle' workaround to standard typing keys
+  q (t! nomod q)
+  w (t! nomod w)
+  e (t! nomod e)
+  r (t! nomod r)
+  t (t! nomod t)
+  
+  y (t! nomod y)
+  u (t! nomod u)
+  i (t! nomod i)
+  o (t! nomod o)
+  p (t! nomod p)
+
+  z (t! nomod z)
+  x (t! nomod x)
+  c (t! nomod c)
+  v (t! nomod v)
+  b (t! nomod b)
+
+  n (t! nomod n)
+  m (t! nomod m)
+  , (t! nomod ,)
+  . (t! nomod .)
+  / (t! nomod /)
+  spc (t! nomod spc)
+
+  ;; Additional bottom row hold-taps
+  zfn (t! lhrm   $tapping-term        @z (layer-while-held fun) )
+  cnum (tap-hold-release $quick-tap-ms $tapping-term @c (layer-while-held num))
+)
+
+;; ====================================================================
+;; 6. ALIASES: ONE-SHOT MODS (CALLUM STYLE)
+;; ====================================================================
+(defalias
+  osm (one-shot $one-shot-timeout lmet)
+  oss (one-shot $one-shot-timeout lshift)
+  osa (one-shot $one-shot-timeout lalt)
+  osc (one-shot $one-shot-timeout lctrl)
+)
+
+;; ====================================================================
+;; 7. ALIASES: MEDIA, NAV & SWAPPER
+;; ====================================================================
+(defalias
+  ;; Media tap-dance on NAV
+  ppmnp (tap-dance 200 ((tap-hold $quick-tap-ms $tapping-term pp mute) next prev))
+
+  ;; Custom tri-state module (Alt+Tab swapper), deactivates on release of tlnav
+  swapper (multi
+    (on-press   press-virtualkey    swapperlalt)
+    (on-press   tap-virtualkey      swappertab)
+  )
+)
+
+;; ====================================================================
+;; 8. ALIASES: LAYER SWITCHING & TRI-LAYER LOGIC
+;; ====================================================================
+(defalias
+  ;; Layer keys with tri-layer logic
+  tlnav (multi
+    (on-press   press-virtualkey    lnav)
+    (on-press   tap-virtualkey      release_all_mods)
+    (on-press   tap-virtualkey      evaluate_tri_layer)
+    (on-release tap-virtualkey      ops) ;; Preserves sticky key state when switching layers
+    (on-release release-virtualkey  lnav)
+    (on-release release-virtualkey  swapperlalt) ;; Kills swapper Alt when released
+    (on-release tap-virtualkey      evaluate_tri_layer)
+  )
+  
+  tlsym (multi
+    (on-press   press-virtualkey    lsym)
+    ;; (on-press   tap-virtualkey      release_all_mods)
+    (on-press   tap-virtualkey      evaluate_tri_layer)
+    (on-release tap-virtualkey      ops) ;; Preserves sticky key state when switching layers
+    (on-release release-virtualkey  lsym)
+    (on-release tap-virtualkey      evaluate_tri_layer)
+  )
+  
+  num (layer-while-held num)
+)
+
+;; ====================================================================
+;; 9. ALIASES: TOGGLES & CAPS WORD
+;; ====================================================================
+(defalias
+  ;; num_word toggle
+  toggle_num_word
+    (switch
+      ((layer def)) (layer-switch num) break
+      ((layer num)) (layer-switch def) break
+    )
+  
+  ;; Toggle vanilla QWERTY layer for guest users
+  toggle_muggle_mode 
+    (switch
+      ((layer def)) (layer-switch muggle) break
+      ((layer nomods)) (layer-switch muggle) break
+      ((layer qwr-esc-swap)) (layer-switch muggle) break
+      ((layer muggle)) (layer-switch def) break
+    )
+
+  ;; Toggle vanilla QWERTY layer with Caps/Esc swapped
+  toggle_qwr_esc_swap 
+    (switch
+      ((layer def)) (layer-switch qwr-esc-swap) break
+      ((layer nomods)) (layer-switch qwr-esc-swap) break
+      ((layer muggle)) (layer-switch qwr-esc-swap) break
+      ((layer qwr-esc-swap)) (layer-switch def) break
+    )
+
+  capsword (caps-word-custom-toggle 5000 (a b c d e f g h i j k l m n o p q r s t u v w x y z) (lshift rshift grv apos 6 nop0 nop1 nop9 bspc))
+)
+
+;; ====================================================================
+;; 10. ALIASES: NUMPAD KEYS & MACROS
+;; ====================================================================
+(defalias
+  ;; num keys
+  0_sym    (tap-hold-release $tapping-term $quick-tap-ms 0 (layer-while-held sym)      )            ;; Hold 0 for symbol layer
+  num_spc  (multi (layer-switch def) spc)                                                           ;; Tap: space and return to default layer
+  num_nav  (tap-hold-release $tapping-term $quick-tap-ms (layer-switch def) (layer-while-held nav)) ;; Tap: return to default layer / Hold: navigation layer
+  
+  ;; num typing macros
+  r$       (macro S-r S-4 spc)
+  ,00      (macro , Digit0 Digit0 spc)
+  000      (macro Digit0 Digit0 Digit0)
+)
+
+;; ====================================================================
+;; 11. CHORDS / COMBOS
+;; ====================================================================
+(defchordsv2
+  (w e r)   esc                                                                   $combo-timeout all-released  (    nav sym fun     nomods muggle)
+  (w   r)   tab                                                                   $combo-timeout all-released  (    nav sym fun     nomods muggle)
+  (s d f)   enter                                                                 $combo-timeout first-release (    nav sym fun     nomods muggle)   
+  (s   f)   bspc                                                                  $combo-timeout first-release (    nav sym fun     nomods muggle)
+
+  (u i o)   esc                                                                   $combo-timeout all-released  (    nav sym fun     nomods muggle) ;; Right-hand esc
+  (u   o)   tab                                                                   $combo-timeout all-released  (    nav sym fun     nomods muggle) ;; Right-hand tab
+  (j k l)   enter                                                                 $combo-timeout first-release (    nav sym fun     nomods muggle)  
+  (j   l)   bspc                                                                  $combo-timeout first-release (    nav sym fun     nomods muggle)
+
+  (d k)     @capsword                                                             $combo-timeout all-released  (    nav sym fun num        muggle) ;; Quick caps_word access
+  (m , .)   @toggle_num_word                                                      $combo-timeout all-released  (    nav sym fun     nomods muggle)
+ 
+  (f ralt)  S-grave                                                               $combo-timeout all-released  (    nav sym fun num        muggle) ;; '~' (typable during caps_word)
+  (s ralt)  S-6                                                                   $combo-timeout all-released  (    nav sym fun num        muggle) ;; '^' (typable during caps_word)
+  (d ralt)  grave                                                                 $combo-timeout all-released  (    nav sym fun num        muggle) ;; '`' (typable during caps_word)
+  
+  (g h)     lrld                                                                  $combo-timeout all-released  (def nav sym     num nomods) ;; Reload kanata configuration
+ 
+  (q w e r) @toggle_qwr_esc_swap                                                  $combo-timeout all-released  (nav sym fun num)  
+  (u i o p) @toggle_muggle_mode                                                   $combo-timeout all-released  (nav sym fun num)  
+)
+
+;; ====================================================================
+;; 12. OVERRIDES & VIRTUAL KEYS
+;; ====================================================================
+(defoverrides
+  (lctrl volu) (🔆) ;; Volume controls overridden to brightness
+  (lctrl vold) (🔅)
+)
+
+(defvirtualkeys  
+  to-base (layer-switch def) ;; Returns to default layer for 'require-prior-idle' emulation
+
+  ops (one-shot-pause-processing 10) ;; Preserves sticky key state when switching layers
+
+  swapperlalt lalt ;; Swapper Alt (Windows/Linux Alt+Tab)
+  swappertab  tab  ;; Swapper tab trigger
+
+  ;; Tri-layer logic
+  lnav nop0 ;; Tri-layer logic placeholder
+  lsym nop1 ;; Tri-layer logic placeholder
+  
+  evaluate_tri_layer (switch ;; Evaluate active layers for tri-layer behavior
+    ((and nop0 nop1)) (layer-switch fun) break
+    ((and nop0 (not nop1))) (layer-switch nav) break
+    ((and nop1 (not nop0))) (layer-switch sym) break
+    ((not (and nop0 nop1))) (layer-switch def) break
+  )
+
+  release_all_mods nop9 ;; Cancel all queued one-shot mods
+)
+
+;; ====================================================================
+;; 13. SOURCE PHYSICAL KEYS (WINDOWS / PC LAYOUT)
+;; ====================================================================
+(defsrc
+  esc  f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  tab  q w e r t     y u i o p bspc
+  caps a s d f g     h j k l ; apos
+       z x c v b     n m , . / enter
+       lctrl lmet lalt spc ralt
+)
+
+;; ====================================================================
+;; 14. LAYERS
+;; ====================================================================
+(deflayer def
+  caps f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  tab  @q   @w @e    @r  @t        @y  @u  @i  @o  @p  bspc
+  esc  @a   @s @d    @f  @g        @h  @j  @k  @l  @;  '   
+       @zfn @x @cnum @v  @b        @n  @m  @,  @.  @/  enter
+       lctrl lmet lalt @spc @tlsym
+)
+
+(deflayer nomods ;; Temporary layer without hold-taps (for require-prior-idle emulation)
+  _    f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  _    q  w  e  r  t     y  u  i  o  p  _
+  _    a  s  d  f  g     h  j  k  l  ;  _  
+       z  x  c  v  b     n  m  ,  .  /  _
+       _  _  _  _  _
+)
+
+(deflayer num
+  _    f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  _    XX    XX    XX    @r$   XX             S-= 7 8 9 S-8 _
+  _    @osa  @osm  @oss  @osc  bspc           -   4 5 6 /   _  
+       XX    @oss  XX    @000  @,00           ,   1 2 3 .   _
+       _     _     @num_nav @num_spc @0_sym
+)
+
+(deflayer nav
+  _    f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  _    tab   @swapper S-C-tab C-tab  A-right   pgup   home  up    end   bspc _
+  _    @osa  @osm     @oss    @osc   A-left    pgdn   left  down  right enter _ 
+       C-z   C-x      C-c     C-v    f18       @ppmnp f19   vold  volu  del   _
+       _     _        _       _      _ 
+)
+
+(deflayer sym
+  _    f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  _    esc S-lbrc lbrc S-9   S-5     S-7   S-0   rbrc  S-rbrc  S-' _
+  _    -   S-6    grv  S-grv S-4     S-3   @osc  @oss  @osm    @osa _ 
+       S-= =      S-8  ⁄     S-2     S-＼  ＼     S-⁄   S-1     S-;   _
+       _   _      _    S--   _ 
+)
+
+(deflayer fun
+  _    f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  _    1     2     3    4    5       6   7    8    9    0    _
+  _    @osa  @osm  @oss @osc f11     f12 @osc @oss @osm @osa _ 
+       f1    f2    f3   f4   f5      f6  f7   f8   f9   f10  _
+       _     _     _    caps _  
+)
+
+(deflayer muggle ;; Vanilla QWERTY layer for guest users
+  esc  f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  tab  q w e r t     y u i o p bspc
+  caps a s d f g     h j k l ; '    
+       z x c v b     n m , . / enter
+       lctrl lmet lalt spc ralt
+)
+
+(deflayer qwr-esc-swap ;; Vanilla QWERTY layer with Caps Lock and Esc swapped
+  caps f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
+  tab  q w e r t     y u i o p bspc
+  esc  a s d f g     h j k l ; '    
+       z x c v b     n m , . / enter
+       lctrl lmet lalt spc ralt
+)

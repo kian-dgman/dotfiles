@@ -1,0 +1,106 @@
+#
+# ~/.zshrc
+#
+
+# Path & Environment
+typeset -U path
+for _dir in \
+    "$HOME/.local/bin" \
+    "$HOME/.cargo/bin" \
+    "/usr/local/go/bin" \
+    "/opt/apache-maven-3.8.8/bin" \
+    "/opt/apache-ant-1.10.14/bin" \
+    "/opt/gradle/gradle-8.10/bin"; do
+    [[ -d "$_dir" ]] && path=("$_dir" $path)
+done
+unset _dir
+
+[[ -f "$HOME/.ghcup/env" ]] && source "$HOME/.ghcup/env"
+export FZF_DEFAULT_COMMAND='fd --type f'
+
+# History
+HISTFILE=~/.zsh_history
+HISTSIZE=10000
+SAVEHIST=10000
+setopt appendhistory incappendhistory hist_ignore_all_dups hist_ignore_space hist_reduce_blanks
+
+# Completions
+[[ -z "$LS_COLORS" ]] && eval "$(dircolors -b)"
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|=*' 'l:|=* r:|=*'
+zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
+
+# Prompt & VCS
+autoload -Uz add-zsh-hook vcs_info
+setopt prompt_subst
+unsetopt prompt_sp
+
+zstyle ':vcs_info:*' enable git
+zstyle ':vcs_info:git:*' check-for-changes false
+zstyle ':vcs_info:git:*' formats '%F{#30363d}[%f%F{#ffffff}%b%f%F{#30363d}]%f'
+zstyle ':vcs_info:git:*' actionformats '%F{#30363d}[%f%F{#ffffff}%b%f%F{#8b949e}|%a%F{#30363d}]%f'
+
+_vcs_last_pwd=""
+_vcs_last_head=""
+
+TRAPUSR1() {
+    if [[ -o zle ]]; then
+        vcs_info
+        _vcs_last_head="$vcs_info_msg_0_"
+        zle reset-prompt
+    fi
+}
+
+_vcs_precmd() {
+    vcs_info
+    if [[ -n "$TMUX" ]] && (( $+commands[tmux] )); then
+        local cur_head="$vcs_info_msg_0_"
+        if [[ "$PWD" == "$_vcs_last_pwd" && "$cur_head" != "$_vcs_last_head" ]]; then
+            local repo_root=$(git rev-parse --show-toplevel 2>/dev/null)
+            if [[ -n "$repo_root" ]]; then
+                local pid cmd pane_path
+                while IFS=$'\t' read -r pid cmd pane_path; do
+                    [[ "$cmd" == "zsh" && "$pid" != "$$" ]] || continue
+                    [[ "$pane_path" == "$repo_root" || "$pane_path" == "$repo_root/"* ]] || continue
+                    kill -USR1 "$pid" 2>/dev/null
+                done < <(tmux list-panes -a -F $'#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}' 2>/dev/null)
+            fi
+        fi
+        _vcs_last_pwd="$PWD"
+        _vcs_last_head="$cur_head"
+    fi
+}
+add-zsh-hook precmd _vcs_precmd
+
+PROMPT='%F{#8b949e}%3~%f ${vcs_info_msg_0_}
+%F{#ffffff}➜%f '
+
+# Virtualenv
+load-venv() {
+    if [[ -d .venv ]]; then
+        source .venv/bin/activate
+    elif [[ -d venv ]]; then
+        source venv/bin/activate
+    elif [[ -n $VIRTUAL_ENV ]]; then
+        if [[ "$PWD" != "${VIRTUAL_ENV:h}"* ]]; then
+            deactivate
+        fi
+    fi
+}
+add-zsh-hook chpwd load-venv
+load-venv
+
+# Aliases
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'
+alias dev='tmux new-session -As dev'
+
+# Plugins
+if [[ -f ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
+    source ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh
+    ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=#30363d"
+fi
+
+if [[ -f ~/.zsh/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
+    source ~/.zsh/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+fi

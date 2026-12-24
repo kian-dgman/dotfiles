@@ -1,0 +1,620 @@
+/* Opaque Monochrome HUD theme — zero blur, zero box-shadows, zero transitions for speed */
+
+:root {
+  --cc-bg: #0a0a0a;
+  --card-bg: #141414;
+  --card-hover: #222222;
+  --border-strong: #2e2e2e;
+  --border-subtle: #202020;
+  --text-color: #ffffff;
+  --text-muted: #8a8a8a;
+  --text-disabled: #484f58;
+  --accent-solid: #ffffff;
+  --accent-ink: #0a0a0a;
+
+  --notification-icon-size: 48px;
+  --notification-app-icon-size: 18px;
+  --notification-group-icon-size: 24px;
+  --border-radius: 16px;
+  --card-radius: 12px;
+  --pill-radius: 10px;
+  --font-size-body: 0.92rem;
+  --font-size-summary: 0.98rem;
+}
+
+* {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+}
+
+notificationwindow,
+blankwindow,
+.blank-window,
+.floating-notifications {
+  background: transparent;
+}
+
+/* ============================================================
+ * Control Center Shell
+ * ============================================================ */
+.control-center {
+  background: var(--cc-bg);
+  color: var(--text-color);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--border-radius);
+  box-shadow: none;
+  padding: 10px;
+}
+
+.control-center .control-center-list {
+  background: transparent;
+}
+
+.control-center .control-center-list-placeholder {
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  margin-top: 24px;
+}
+
+/* ============================================================
+ * Widgets Base
+ * ============================================================ */
+.widget {
+  margin: 4px 2px;
+  padding: 6px 8px;
+  border-radius: var(--card-radius);
+}
+
+/* Title Widget */
+.widget-title {
+  padding: 4px 4px 8px 4px;
+  margin: 2px 2px 4px 2px;
+  border-bottom: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+
+.widget-title > label {
+  color: var(--text-color);
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  margin-right: 8px;
+}
+
+.widget-title > button {
+  background: var(--card-bg);
+  color: var(--text-color);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--pill-radius);
+  padding: 4px 12px;
+  font-size: 0.80rem;
+  font-weight: 700;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.widget-title > button:hover {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  border-color: var(--accent-solid);
+}
+
+/* DND Widget */
+.widget-dnd {
+  background: var(--card-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  padding: 8px 12px;
+  margin: 4px 2px;
+}
+
+.widget-dnd label {
+  color: #e6edf3;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.widget-dnd switch {
+  background: #242424;
+  border: 1px solid var(--border-strong);
+  border-radius: 99px;
+  min-width: 44px;
+  min-height: 24px;
+  box-shadow: none;
+}
+
+.widget-dnd switch:checked {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+
+.widget-dnd switch slider {
+  background: var(--text-color);
+  border-radius: 99px;
+  min-width: 18px;
+  min-height: 18px;
+  margin: 2px;
+  box-shadow: none;
+}
+
+.widget-dnd switch:checked slider {
+  background: var(--accent-ink);
+}
+
+/* ============================================================
+ * MPRIS Media Widget (Opaque & Blur-Free)
+ * ============================================================ */
+:root {
+  --mpris-album-art-icon-size: 68px;
+}
+
+.widget-mpris {
+  padding: 0;
+  margin: 4px 2px;
+}
+
+.widget-mpris .widget-mpris-player {
+  margin: 0;
+  border-radius: var(--card-radius);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  background: var(--card-bg);
+}
+
+.widget-mpris .widget-mpris-player .mpris-background {
+  filter: none;
+  opacity: 0;
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay {
+  padding: 12px;
+  background-color: var(--card-bg);
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-album-art {
+  border-radius: var(--pill-radius);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+  -gtk-icon-size: var(--mpris-album-art-icon-size);
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-title {
+  font-weight: 800;
+  font-size: 0.96rem;
+  color: var(--text-color);
+  margin-bottom: 2px;
+  min-height: 1.3rem;
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay .widget-mpris-subtitle {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay > box > button {
+  background: #1c1c1c;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--pill-radius);
+  color: var(--text-color);
+  padding: 4px 10px;
+  margin: 4px 3px 0 3px;
+  box-shadow: none;
+}
+
+.widget-mpris .widget-mpris-player .mpris-overlay > box > button:hover {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  border-color: var(--accent-solid);
+}
+
+.widget-mpris > box > button {
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+}
+
+.widget-mpris > box > button:hover:not(:disabled) {
+  color: var(--text-color);
+  background: var(--card-hover);
+  border-radius: var(--pill-radius);
+}
+
+/* ============================================================
+ * Volume & Backlight Sliders
+ * ============================================================ */
+:root {
+  --widget-volume-row-icon-size: 20px;
+}
+
+.widget-volume,
+.widget-backlight {
+  background: var(--card-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  padding: 8px 12px;
+  margin: 4px 2px;
+}
+
+.widget-volume label,
+.widget-backlight label,
+.widget-slider label {
+  color: var(--text-color);
+  font-size: 1.15rem;
+  min-width: 24px;
+  margin-right: 8px;
+}
+
+.widget-volume scale,
+.widget-backlight scale,
+.widget-slider scale {
+  padding: 4px 0;
+}
+
+.widget-volume scale trough,
+.widget-backlight scale trough,
+.widget-slider scale trough {
+  background: #262626;
+  border-radius: 99px;
+  min-height: 6px;
+  border: none;
+}
+
+.widget-volume scale highlight,
+.widget-backlight scale highlight,
+.widget-slider scale highlight {
+  background: var(--accent-solid);
+  border-radius: 99px;
+  min-height: 6px;
+}
+
+.widget-volume scale slider,
+.widget-backlight scale slider,
+.widget-slider scale slider {
+  background: var(--accent-solid);
+  border: 2px solid var(--cc-bg);
+  border-radius: 99px;
+  min-width: 14px;
+  min-height: 14px;
+  margin: -5px 0;
+  box-shadow: none;
+}
+
+.widget-volume row image {
+  -gtk-icon-size: var(--widget-volume-row-icon-size);
+}
+
+.per-app-volume {
+  background-color: #101010;
+  border: 1px solid var(--border-subtle);
+  margin: 8px 0 0 0;
+  padding: 4px 8px;
+  border-radius: var(--pill-radius);
+}
+
+/* ============================================================
+ * Quick-Toggle Buttons Grid
+ * ============================================================ */
+.widget-buttons-grid {
+  background: transparent;
+  padding: 2px 0;
+  margin: 4px 0;
+}
+
+.widget-buttons-grid flowboxchild {
+  background: transparent;
+  padding: 2px;
+}
+
+.widget-buttons-grid flowboxchild:hover {
+  background: transparent;
+}
+
+.widget-buttons-grid flowboxchild > button {
+  background: var(--card-bg);
+  color: #e6edf3;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  min-height: 42px;
+  padding: 6px 4px;
+  font-size: 1.15rem;
+  font-weight: 700;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.widget-buttons-grid flowboxchild > button:hover {
+  background: var(--card-hover);
+  border-color: #444444;
+  color: var(--text-color);
+}
+
+.widget-buttons-grid flowboxchild > button.active,
+.widget-buttons-grid flowboxchild > button.toggle:checked {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  border-color: var(--accent-solid);
+}
+
+.widget-buttons-grid flowboxchild > button.active:hover,
+.widget-buttons-grid flowboxchild > button.toggle:checked:hover {
+  background: #e0e0e0;
+  color: var(--accent-ink);
+}
+
+/* ============================================================
+ * Notifications (Opaque Monochrome Cards)
+ * ============================================================ */
+.close-button {
+  background: #242424;
+  color: var(--text-color);
+  text-shadow: none;
+  padding: 0;
+  border-radius: 100%;
+  margin-top: 8px;
+  margin-right: 8px;
+  box-shadow: none;
+  border: 1px solid var(--border-strong);
+  min-width: 22px;
+  min-height: 22px;
+}
+
+.close-button:hover {
+  box-shadow: none;
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  border-color: var(--accent-solid);
+}
+
+.notification-row {
+  background: none;
+  outline: none;
+}
+
+.notification-row:focus {
+  background: transparent;
+}
+
+.notification-row .notification-background {
+  padding: 4px 2px;
+}
+
+.floating-notifications .notification-row .notification-background {
+  padding: 6px 12px;
+}
+
+.notification-row .notification-background .notification {
+  border-radius: var(--border-radius);
+  border: 1px solid var(--border-strong);
+  padding: 2px;
+  background: var(--card-bg);
+  box-shadow: none;
+}
+
+.floating-notifications .notification-row .notification-background .notification {
+  background: var(--cc-bg);
+  border: 1px solid #363636;
+  box-shadow: none;
+}
+
+.notification-row .notification-background .notification.low {
+  border-color: var(--border-subtle);
+}
+
+.notification-row .notification-background .notification.critical {
+  border: 2px solid var(--accent-solid);
+}
+
+.notification-row .notification-background .notification .notification-default-action {
+  padding: 8px 10px;
+  margin: 0;
+  box-shadow: none;
+  background: transparent;
+  border: none;
+  color: var(--text-color);
+  border-radius: var(--card-radius);
+}
+
+.notification-row .notification-background .notification .notification-default-action:hover {
+  -gtk-icon-filter: none;
+  background: var(--card-hover);
+}
+
+.notification-row .notification-background .notification .notification-default-action:not(:only-child) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content {
+  background: transparent;
+  border-radius: var(--card-radius);
+  padding: 0;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .image {
+  -gtk-icon-filter: none;
+  -gtk-icon-size: var(--notification-icon-size);
+  border-radius: var(--pill-radius);
+  margin: 4px 10px 4px 2px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .app-icon {
+  -gtk-icon-filter: none;
+  -gtk-icon-size: var(--notification-app-icon-size);
+  -gtk-icon-shadow: none;
+  margin: 6px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .text-box label {
+  filter: none;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .text-box .summary {
+  font-size: var(--font-size-summary);
+  font-weight: 800;
+  background: transparent;
+  color: var(--text-color);
+  text-shadow: none;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .text-box .time {
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: transparent;
+  color: var(--text-muted);
+  text-shadow: none;
+  margin-right: 28px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .text-box .body {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  background: transparent;
+  color: #d4d4d4;
+  text-shadow: none;
+  margin-top: 2px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content progressbar {
+  margin-top: 8px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content progressbar trough {
+  background: #262626;
+  border-radius: 99px;
+  min-height: 5px;
+  border: none;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content progressbar progress {
+  background: var(--accent-solid);
+  border-radius: 99px;
+  min-height: 5px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .body-image {
+  margin-top: 6px;
+  border-radius: var(--pill-radius);
+  background-color: transparent;
+  -gtk-icon-filter: none;
+}
+
+/* Inline Reply */
+.notification-row .notification-background .notification .notification-default-action .notification-content .inline-reply {
+  margin-top: 6px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .inline-reply .inline-reply-entry {
+  background: #0a0a0a;
+  color: var(--text-color);
+  caret-color: var(--text-color);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--pill-radius);
+  padding: 4px 8px;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .inline-reply .inline-reply-button {
+  margin-left: 4px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--pill-radius);
+  color: var(--text-color);
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .inline-reply .inline-reply-button:disabled {
+  background: initial;
+  color: var(--text-disabled);
+  border-color: transparent;
+}
+
+.notification-row .notification-background .notification .notification-default-action .notification-content .inline-reply .inline-reply-button:hover {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+/* Alt Actions */
+.notification-row .notification-background .notification .notification-alt-actions {
+  background: none;
+  border-bottom-left-radius: var(--card-radius);
+  border-bottom-right-radius: var(--card-radius);
+  padding: 4px 6px 6px 6px;
+}
+
+.notification-row .notification-background .notification .notification-action {
+  margin: 2px;
+  padding: 0;
+}
+
+.notification-row .notification-background .notification .notification-action > button {
+  background: #1c1c1c;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--pill-radius);
+  color: var(--text-color);
+  font-size: 0.85rem;
+  font-weight: 700;
+  padding: 5px 10px;
+}
+
+.notification-row .notification-background .notification .notification-action > button:hover {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+  border-color: var(--accent-solid);
+}
+
+/* ============================================================
+ * Notification Groups
+ * ============================================================ */
+.notification-group:focus {
+  background: transparent;
+}
+
+.notification-group .notification-group-close-button .close-button {
+  margin: 10px 12px;
+}
+
+.notification-group .notification-group-buttons,
+.notification-group .notification-group-headers {
+  margin: 4px 8px;
+  color: var(--text-color);
+}
+
+.notification-group .notification-group-headers .notification-group-icon {
+  color: var(--text-color);
+  -gtk-icon-size: var(--notification-group-icon-size);
+}
+
+.notification-group .notification-group-headers .notification-group-header {
+  color: var(--text-color);
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+
+.notification-group .notification-group-buttons button {
+  background: var(--card-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--pill-radius);
+  color: var(--text-color);
+  padding: 2px 8px;
+}
+
+.notification-group .notification-group-buttons button:hover {
+  background: var(--accent-solid);
+  color: var(--accent-ink);
+}
+
+.notification-group.collapsed.not-expanded {
+  opacity: 0.55;
+}
+
+.notification-group.collapsed .notification-row .notification {
+  background-color: var(--card-bg);
+}
+
+.notification-group.collapsed .notification-row:not(:last-child) .notification-action,
+.notification-group.collapsed .notification-row:not(:last-child) .notification-default-action {
+  opacity: 0;
+}
+
+.notification-group.collapsed:hover .notification-row:not(:only-child) .notification {
+  background-color: var(--card-hover);
+}

@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Open Rofi on left-edge hover and close it when the cursor leaves."""
+
+import subprocess
+import time
+
+from common import (
+    current_monitor,
+    get_cursor_pos,
+    get_monitor_bounds,
+    is_fullscreen,
+    is_process_running,
+    wayland_env,
+)
+
+LEFT_THRESHOLD = 5
+BAR_HEIGHT = 35
+ROFI_WIDTH = 550
+DWELL_TIME = 0.4
+
+
+def main():
+    rofi_proc = None
+    rofi_opened_by_hover = False
+    rofi_open_time = 0.0
+    last_rofi_close = 0.0
+    rofi_armed = True
+    edge_enter_time = None
+
+    monitors = get_monitor_bounds()
+    last_mon_check = time.time()
+
+    while True:
+        now = time.time()
+        if now - last_mon_check > 5.0:
+            monitors = get_monitor_bounds()
+            last_mon_check = now
+
+        cx, cy = get_cursor_pos()
+        mon = current_monitor(monitors, cx, cy)
+        rel_x = cx - mon["x"]
+        rel_y = cy - mon["y"]
+
+        rofi_running = is_process_running("rofi", rofi_proc)
+        if not rofi_running:
+            rofi_opened_by_hover = False
+            if rel_x > 50:
+                rofi_armed = True
+
+        if rel_x <= LEFT_THRESHOLD and rel_y > BAR_HEIGHT:
+            if is_fullscreen():
+                edge_enter_time = None
+            elif not rofi_running and rofi_armed and (now - last_rofi_close > 0.3):
+                if edge_enter_time is None:
+                    edge_enter_time = now
+                elif now - edge_enter_time >= DWELL_TIME:
+                    rofi_proc = subprocess.Popen(["rofi", "-show", "drun"], env=wayland_env())
+                    rofi_opened_by_hover = True
+                    rofi_open_time = now
+                    rofi_armed = False
+                    edge_enter_time = None
+            else:
+                edge_enter_time = None
+        elif rofi_running and rofi_opened_by_hover:
+            edge_enter_time = None
+            if rel_x > ROFI_WIDTH and (now - rofi_open_time > 0.2):
+                subprocess.run(["pkill", "-x", "rofi"])
+                if rofi_proc is not None:
+                    rofi_proc.poll()
+                rofi_opened_by_hover = False
+                last_rofi_close = now
+        else:
+            edge_enter_time = None
+
+        time.sleep(0.02 if (edge_enter_time is not None or rofi_opened_by_hover) else 0.05)
+
+
+if __name__ == "__main__":
+    main()
