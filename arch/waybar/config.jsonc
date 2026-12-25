@@ -4,7 +4,7 @@
     "start_hidden": true,
     "layer": "top",
     "position": "top",
-    "exclusive": true,
+    "exclusive": false,
     "passthrough": false,
     "height": 32,
     // "width": 1280, // Waybar width

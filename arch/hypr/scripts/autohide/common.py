@@ -57,7 +57,6 @@ def hypr_ipc(command):
         except OSError:
             pass
 
-    # Fallback if socket path isn't available yet
     args = command.split()
     if args and args[0].startswith("j/"):
         args = [args[0][2:], "-j"] + args[1:]
@@ -105,14 +104,11 @@ def get_monitor_bounds():
                 if m.get("disabled", False):
                     continue
                 scale = m.get("scale", 1.0) or 1.0
-                bounds.append(
-                    {
-                        "x": m.get("x", 0),
-                        "y": m.get("y", 0),
-                        "w": int(m.get("width", 1920) / scale),
-                        "h": int(m.get("height", 1080) / scale),
-                    }
-                )
+                w = int(m.get("width", 1920) / scale)
+                h = int(m.get("height", 1080) / scale)
+                if m.get("transform", 0) % 2 == 1:
+                    w, h = h, w
+                bounds.append({"x": m.get("x", 0), "y": m.get("y", 0), "w": w, "h": h})
             if bounds:
                 return bounds
     except Exception:
@@ -120,7 +116,7 @@ def get_monitor_bounds():
     return [{"x": 0, "y": 0, "w": 1920, "h": 1080}]
 
 
-def get_cursor_pos():
+def get_cursor_pos(default=(9999, 9999)):
     """Return current logical cursor (x, y) coordinates."""
     out = hypr_ipc("cursorpos")
     if out:
@@ -130,7 +126,7 @@ def get_cursor_pos():
                 return int(parts[0].strip()), int(parts[1].strip())
             except ValueError:
                 pass
-    return 9999, 9999
+    return default
 
 
 def is_layer_open(namespace):
