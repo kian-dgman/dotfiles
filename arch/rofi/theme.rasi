@@ -1,0 +1,195 @@
+* {
+    background-color: transparent;
+    text-color:       #ffffff;
+    border-color:     #2e2e2e;
+    spacing:          0;
+    margin:           0;
+    padding:          0;
+}
+
+window {
+    location:         west;
+    anchor:           west;
+    x-offset:         12px;
+    y-offset:         0px;
+    width:            440px;
+    height:           calc(100% - 24px);
+    background-color: #0a0a0a;
+    border:           1px solid;
+    border-color:     #2e2e2e;
+    border-radius:    16px;
+    padding:          12px;
+    font:             "JetBrainsMono Nerd Font SemiBold 10";
+}
+
+mainbox {
+    expand:           true;
+    background-color: transparent;
+    spacing:          10px;
+    children:         [ inputbar, message, listview, mode-switcher ];
+}
+
+inputbar {
+    background-color: #141414;
+    border:           1px solid;
+    border-color:     #2e2e2e;
+    border-radius:    12px;
+    padding:          10px 12px;
+    spacing:          10px;
+    children:         [ prompt, entry, num-filtered-rows ];
+}
+
+prompt {
+    background-color: transparent;
+    text-color:       #8a8a8a;
+    font:             "JetBrainsMono Nerd Font Bold 10";
+    vertical-align:   0.5;
+}
+
+entry {
+    background-color:  transparent;
+    text-color:        #ffffff;
+    placeholder:       "Search...";
+    placeholder-color: #484f58;
+    cursor:            text;
+    cursor-color:      #ffffff;
+    cursor-width:      2px;
+    vertical-align:    0.5;
+}
+
+num-filtered-rows {
+    background-color: transparent;
+    text-color:       #484f58;
+    font:             "JetBrainsMono Nerd Font SemiBold 9";
+    vertical-align:   0.5;
+    expand:           false;
+}
+
+message {
+    background-color: #141414;
+    border:           1px solid;
+    border-color:     #202020;
+    border-radius:    10px;
+    padding:          8px 10px;
+}
+
+textbox {
+    background-color: transparent;
+    text-color:       #8a8a8a;
+    vertical-align:   0.5;
+}
+
+listview {
+    background-color: transparent;
+    columns:          1;
+    lines:            0;
+    dynamic:          false;
+    fixed-height:     false;
+    scrollbar:        false;
+    spacing:          4px;
+    cycle:            true;
+}
+
+element {
+    orientation:      horizontal;
+    children:         [ element-icon, element-text ];
+    padding:          8px 10px;
+    spacing:          10px;
+    border:           1px solid;
+    border-color:     transparent;
+    border-radius:    10px;
+    background-color: transparent;
+    text-color:       #e6edf3;
+    cursor:           pointer;
+}
+
+element normal.normal,
+element alternate.normal {
+    background-color: transparent;
+    border-color:     transparent;
+    text-color:       #e6edf3;
+}
+
+element normal.active,
+element alternate.active {
+    background-color: #141414;
+    border-color:     #2e2e2e;
+    text-color:       #ffffff;
+}
+
+element normal.urgent,
+element alternate.urgent {
+    background-color: #141414;
+    border-color:     #eb4d4b;
+    text-color:       #eb4d4b;
+}
+
+element selected.normal,
+element selected.active {
+    background-color: #ffffff;
+    border-color:     #ffffff;
+    text-color:       #0a0a0a;
+}
+
+element selected.urgent {
+    background-color: #eb4d4b;
+    border-color:     #eb4d4b;
+    text-color:       #ffffff;
+}
+
+element-icon {
+    background-color: transparent;
+    size:             24px;
+    vertical-align:   0.5;
+    cursor:           inherit;
+}
+
+element-text {
+    background-color: transparent;
+    text-color:       inherit;
+    highlight:        bold underline;
+    vertical-align:   0.5;
+    cursor:           inherit;
+}
+
+element-text selected.normal,
+element-text selected.active,
+element-text selected.urgent {
+    font: "JetBrainsMono Nerd Font Bold 10";
+}
+
+mode-switcher {
+    background-color: transparent;
+    border:           1px 0px 0px 0px;
+    border-color:     #202020;
+    padding:          10px 0px 0px 0px;
+    spacing:          6px;
+}
+
+button {
+    background-color: #141414;
+    border:           1px solid;
+    border-color:     #202020;
+    border-radius:    10px;
+    padding:          6px 10px;
+    text-color:       #8a8a8a;
+    font:             "JetBrainsMono Nerd Font Bold 9";
+    horizontal-align: 0.5;
+    vertical-align:   0.5;
+    cursor:           pointer;
+}
+
+button selected {
+    background-color: #ffffff;
+    border-color:     #ffffff;
+    text-color:       #0a0a0a;
+}
+
+error-message {
+    background-color: #0a0a0a;
+    border:           1px solid;
+    border-color:     #eb4d4b;
+    border-radius:    12px;
+    padding:          12px;
+    text-color:       #eb4d4b;
+}

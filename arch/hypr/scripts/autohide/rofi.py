@@ -15,8 +15,9 @@ from common import (
 
 LEFT_THRESHOLD = 5
 BAR_HEIGHT = 35
-ROFI_WIDTH = 550
+ROFI_WIDTH = 468
 DWELL_TIME = 0.4
+EXIT_DWELL = 0.18
 
 
 def main():
@@ -26,6 +27,7 @@ def main():
     last_rofi_close = 0.0
     rofi_armed = True
     edge_enter_time = None
+    exit_enter_time = None
 
     monitors = get_monitor_bounds()
     last_mon_check = time.time()
@@ -43,11 +45,15 @@ def main():
 
         rofi_running = is_process_running("rofi", rofi_proc)
         if not rofi_running:
-            rofi_opened_by_hover = False
+            if rofi_opened_by_hover:
+                rofi_opened_by_hover = False
+                last_rofi_close = now
+                exit_enter_time = None
             if rel_x > 50:
                 rofi_armed = True
 
         if rel_x <= LEFT_THRESHOLD and rel_y > BAR_HEIGHT:
+            exit_enter_time = None
             if is_fullscreen():
                 edge_enter_time = None
             elif not rofi_running and rofi_armed and (now - last_rofi_close > 0.3):
@@ -64,15 +70,23 @@ def main():
         elif rofi_running and rofi_opened_by_hover:
             edge_enter_time = None
             if rel_x > ROFI_WIDTH and (now - rofi_open_time > 0.2):
-                subprocess.run(["pkill", "-x", "rofi"])
-                if rofi_proc is not None:
-                    rofi_proc.poll()
-                rofi_opened_by_hover = False
-                last_rofi_close = now
+                if exit_enter_time is None:
+                    exit_enter_time = now
+                elif now - exit_enter_time >= EXIT_DWELL:
+                    subprocess.run(["pkill", "-INT", "-x", "rofi"])
+                    if rofi_proc is not None:
+                        rofi_proc.poll()
+                    rofi_opened_by_hover = False
+                    last_rofi_close = now
+                    exit_enter_time = None
+            else:
+                exit_enter_time = None
         else:
             edge_enter_time = None
+            exit_enter_time = None
 
-        time.sleep(0.02 if (edge_enter_time is not None or rofi_opened_by_hover) else 0.05)
+        active = edge_enter_time is not None or exit_enter_time is not None or rofi_opened_by_hover
+        time.sleep(0.02 if active else 0.05)
 
 
 if __name__ == "__main__":
