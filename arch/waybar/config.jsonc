@@ -6,7 +6,7 @@
     "position": "top",
     "exclusive": true,
     "passthrough": false,
-    "height": 30, // Waybar height (to be removed for auto height)
+    "height": 32,
     // "width": 1280, // Waybar width
     "spacing": 4, // Gaps between modules (4px)
     // Choose the order of the modules
@@ -18,9 +18,10 @@
     ],
     "modules-right": [
         "mpris",
+        "network",
+        "bluetooth",
         "pulseaudio",
         "battery",
-        "tray",
         "custom/power"
     ],
     // Modules configuration
@@ -49,24 +50,12 @@
         "on-scroll-down": "playerctl volume -0.01",
         "max-length": 30
     },
-    "tray": {
-		"icon_size": 20,
-		"spacing": 10,
-		"expand": false
-	},
     "clock": {
         // "timezone": "America/New_York",
 		"interval": 1,
 		"format": "{:%a %d | %I:%M %p}",
         "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>",
         "format-alt": "{:%a %Y-%m-%d | %I:%M:%S %p}"
-    },
-    "cpu": {
-        "format": "{usage}% ",
-        "tooltip": false
-    },
-    "memory": {
-        "format": "{used} "
     },
     "battery": {
         "adapter": "ADP0",
@@ -80,47 +69,67 @@
         "format-full": "{capacity}% {icon}",
         "format-charging": "{capacity}% ",
         "format-plugged": "{capacity}% ",
-        "format-alt": "{time} {icon}",
-        // "format-good": "", // An empty format will hide the module
+        "tooltip-format": "{capacity}% · {timeTo}\n{power} W · {health}% health · {cycles} cycles\nClick: Battery · Right-click: Cycle profile",
+        "on-click": "$HOME/.config/hypr/scripts/hud_menu.py --show battery",
+        "on-click-right": "sh -c 'cur=$(powerprofilesctl get); case \"$cur\" in power-saver) powerprofilesctl set balanced ;; balanced) powerprofilesctl set performance ;; *) powerprofilesctl set power-saver ;; esac'",
         "format-icons": ["", "", "", "", ""]
     },
     "network": {
-        // "interface": "wlp2*", // (Optional) To force the use of this interface
-        "format-wifi": "",
-        "format-ethernet": "",
-        "format-linked": "{ifname} (No IP) ",
-        "format-disconnected": "⚠",
-		"tooltip": false,
+        "format-wifi": "󰖩 {essid}",
+        "format-ethernet": "󰈀 {ifname}",
+        "format-linked": "󰈀 {ifname}",
+        "format-disconnected": "󰖪",
+        "format-disabled": "󰖪",
+        "max-length": 16,
+        "tooltip-format-wifi": "{essid} ({signalStrength}%)\n{ifname}: {ipaddr}/{cidr}\nClick: Wi-Fi · Right-click: Toggle",
+        "tooltip-format-ethernet": "{ifname}: {ipaddr}/{cidr}",
+        "tooltip-format-disconnected": "Disconnected\nClick: Wi-Fi · Right-click: Toggle",
+        "tooltip-format-disabled": "Wi-Fi off\nClick: Wi-Fi · Right-click: Enable",
+        "on-click": "$HOME/.config/hypr/scripts/hud_menu.py --show wifi",
+        "on-click-right": "sh -c 'nmcli radio wifi | grep -q enabled && nmcli radio wifi off || nmcli radio wifi on'"
+    },
+    "bluetooth": {
+        "format-on": "<span size='large'>󰂯</span>",
+        "format-off": "<span size='large'>󰂲</span>",
+        "format-disabled": "<span size='large'>󰂲</span>",
+        "format-connected": "<span size='large'>󰂯</span> {device_alias}",
+        "format-no-controller": "",
+        "max-length": 16,
+        "tooltip-format": "{controller_alias}\t{status}\nClick: Bluetooth · Right-click: Toggle",
+        "tooltip-format-connected": "{controller_alias}\t{status}\n{device_enumerate}\nClick: Bluetooth · Right-click: Toggle",
+        "tooltip-format-enumerate-connected": "{device_alias}",
+        "tooltip-format-enumerate-connected-battery": "{device_alias} ({device_battery_percentage}%)",
+        "on-click": "$HOME/.config/hypr/scripts/hud_menu.py --show bluetooth",
+        "on-click-right": "sh -c 'bluetoothctl show | grep -q \"Powered: yes\" && bluetoothctl power off || bluetoothctl power on'"
     },
     "pulseaudio": {
-        "scroll-step": 1, // %, can be a float
+        "scroll-step": 1,
         "format": "{volume}% {icon}",
-        "format-bluetooth": "{volume}% {icon}",
-        "format-bluetooth-muted": " {icon}",
-        "format-muted": "0%  ",
-        // "format-source": "{volume}% ",
-        "format-source-muted": "",
+        "format-bluetooth": "{volume}% <span size='large'>󰋋</span>",
+        "format-bluetooth-muted": "0% <span size='large'>󰖁</span>",
+        "format-muted": "0% <span size='large'>󰖁</span>",
+        "format-source-muted": "<span size='large'>󰍭</span>",
         "format-icons": {
-            "headphone": "",
-            "hands-free": "",
-            "headset": "",
+            "headphone": "<span size='large'>󰋋</span>",
+            "hands-free": "<span size='large'>󰋋</span>",
+            "headset": "<span size='large'>󰋋</span>",
             "phone": "",
             "portable": "",
-            "default": ["", "", ""]
+            "default": [
+                "<span size='large'>󰕿</span>",
+                "<span size='large'>󰖀</span>",
+                "<span size='large'>󰕾</span>"
+            ]
         },
-        "on-click": "pavucontrol"
+        "tooltip-format": "{desc} ({volume}%)\nClick: Audio · Right-click: Mute",
+        "on-click": "$HOME/.config/hypr/scripts/hud_menu.py --show audio",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-click-middle": "pavucontrol"
     },
     "custom/power": {
-        "format" : "⏻ ",
-		"tooltip": false,
-		"menu": "on-click",
-		"menu-file": "$HOME/.config/waybar/power_menu.xml", // Menu file in resources folder
-		"menu-actions": {
-			"lock": "hyprlock",
-			"shutdown": "systemctl poweroff",
-			"reboot": "reboot",
-			"suspend": "systemctl suspend",
-			"hibernate": "systemctl hibernate"
-		}
+        "format": "⏻",
+        "tooltip": true,
+        "tooltip-format": "Power menu",
+        "on-click": "$HOME/.config/hypr/scripts/hud_menu.py --show power"
     }
 }
