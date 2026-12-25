@@ -1,25 +1,19 @@
 #!/usr/bin/env python3
 """Fast, opaque monochrome Wayland layer-shell OSD for volume, mic, and brightness."""
 
-import ctypes
-import fcntl
-import json
 import os
-import socket
-import subprocess
-import sys
-import threading
 
-# Must be loaded with RTLD_GLOBAL before Gtk initializes libwayland-client.
-ctypes.CDLL("/usr/lib/libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
-
-import cairo  # noqa: E402
-import gi  # noqa: E402
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
-gi.require_version("Gtk4LayerShell", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell  # noqa: E402
+from layer_common import (
+    GLib,
+    Gtk,
+    Gtk4LayerShell,
+    acquire_lock,
+    disable_input,
+    get_active_monitor,
+    load_css,
+    select_monitor,
+    start_json_socket,
+)
 
 
 UID = os.getuid()
@@ -93,40 +87,13 @@ progressbar.hw-osd-bar.muted progress {
 """
 
 
-def acquire_single_instance_lock():
-    """Ensure only one hardware OSD daemon runs per user."""
-    lock_file = open(LOCK_PATH, "w")
-    try:
-        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        sys.exit(0)
-    return lock_file
-
-
-def get_active_monitor():
-    """Return the active Hyprland monitor connector name, or None."""
-    try:
-        out = subprocess.check_output(["hyprctl", "activeworkspace", "-j"], text=True)
-        return json.loads(out).get("monitor")
-    except Exception:
-        return None
-
-
 class HardwareOSD:
-    """Persistent opaque GTK4 layer-shell pill for volume/mic/brightness."""
-
     def __init__(self, app):
         self.app = app
         self.hide_source_id = None
         self.visible = False
 
-        provider = Gtk.CssProvider()
-        provider.load_from_data(OSD_CSS.encode("utf-8"))
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
-            provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_USER + 1,
-        )
+        load_css(OSD_CSS)
 
         self.window = Gtk.ApplicationWindow(application=app)
         self.window.add_css_class("hw-osd-window")
@@ -160,27 +127,8 @@ class HardwareOSD:
         pill.append(self.text_label)
 
         self.window.set_child(pill)
-        self.window.connect("realize", self._on_realize)
-        self.window.connect("map", self._on_realize)
-
-    def _on_realize(self, widget):
-        surface = widget.get_surface()
-        if surface is not None:
-            surface.set_input_region(cairo.Region(cairo.RectangleInt(0, 0, 0, 0)))
-
-    def _select_monitor(self):
-        monitor_name = get_active_monitor()
-        if not monitor_name:
-            return
-        display = Gdk.Display.get_default()
-        if display is None:
-            return
-        monitors = display.get_monitors()
-        for i in range(monitors.get_n_items()):
-            mon = monitors.get_item(i)
-            if mon is not None and mon.get_connector() == monitor_name:
-                Gtk4LayerShell.set_monitor(self.window, mon)
-                return
+        self.window.connect("realize", disable_input)
+        self.window.connect("map", disable_input)
 
     def _set_muted_style(self, muted):
         for widget in (self.icon_label, self.text_label, self.bar):
@@ -192,7 +140,7 @@ class HardwareOSD:
     def show_osd(self, payload):
         # Only query hyprctl on initial show so held keys stay zero-lag.
         if not self.visible:
-            self._select_monitor()
+            select_monitor(self.window, get_active_monitor())
 
         icon = str(payload.get("icon", ""))
         label = str(payload.get("label", ""))
@@ -229,41 +177,8 @@ class HardwareOSD:
         return GLib.SOURCE_REMOVE
 
 
-def start_socket_server(osd):
-    """Listen on a local Unix stream socket for instant OSD updates."""
-    if os.path.exists(SOCK_PATH):
-        os.unlink(SOCK_PATH)
-
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    srv.bind(SOCK_PATH)
-    os.chmod(SOCK_PATH, 0o600)
-    srv.listen(16)
-
-    def worker():
-        while True:
-            try:
-                conn, _ = srv.accept()
-                with conn:
-                    data = conn.recv(1024).decode("utf-8", errors="replace").strip()
-                    if not data:
-                        continue
-                    for line in data.splitlines():
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            payload = json.loads(line)
-                            GLib.idle_add(osd.show_osd, payload)
-                        except json.JSONDecodeError:
-                            pass
-            except OSError:
-                break
-
-    threading.Thread(target=worker, daemon=True).start()
-
-
 def main():
-    _lock = acquire_single_instance_lock()
+    _lock = acquire_lock(LOCK_PATH)
     os.environ.setdefault("GDK_BACKEND", "wayland")
 
     app = Gtk.Application(application_id="dev.local.HardwareOSD")
@@ -273,7 +188,7 @@ def main():
         if "osd" not in holder:
             osd = HardwareOSD(gtk_app)
             holder["osd"] = osd
-            start_socket_server(osd)
+            start_json_socket(SOCK_PATH, osd.show_osd)
 
     app.connect("activate", on_activate)
     app.hold()

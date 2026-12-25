@@ -30,7 +30,7 @@ hl.config({
 local terminal = "kitty"
 local fileManager = "thunar"
 local browser = "firefox"
-local menu = "rofi -show drun"
+local menu = "bash -c 'pkill -INT -x rofi || rofi -show drun &'"
 local waybar = "bash -c 'pkill waybar || waybar &'"
 local swaync = "swaync-client -t -sw"
 local screenshot = 'grim -g "$(slurp -d)" - | wl-copy'
@@ -52,8 +52,6 @@ hl.on("hyprland.start", function()
 	local monitor_switch = hypr_scripts .. "/monitor_switch.py"
 	os.execute("python3 " .. monitor_switch .. " --once")
 	hl.exec_cmd("python3 " .. monitor_switch .. " --daemon &")
-	hl.exec_cmd("nm-applet &")
-	hl.exec_cmd("blueman-applet &")
 	hl.exec_cmd("hypridle")
 	hl.exec_cmd("systemctl --user start hyprpolkitagent")
 	hl.exec_cmd("swaync")
@@ -63,6 +61,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd(hypr_scripts .. "/autohide/swaync.py &")
 	hl.exec_cmd(hypr_scripts .. "/workspace_notify.py &")
 	hl.exec_cmd(hypr_scripts .. "/osd_notify.py &")
+	hl.exec_cmd(hypr_scripts .. "/hud_menu.py &")
 	hl.exec_cmd("hyprpaper &")
 	hl.exec_cmd(hypr_scripts .. "/session/restore.sh &")
 	hl.exec_cmd(hypr_scripts .. "/session/daemon.sh &")
@@ -83,6 +82,7 @@ if nvidia_file then
 	hl.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
 end
 hl.env("ELECTRON_OZONE_PLATFORM_HINT", "auto")
+hl.env("QT_QPA_PLATFORMTHEME", "gtk3")
 
 -----------------------
 ---- LOOK AND FEEL ----
@@ -375,6 +375,13 @@ hl.layer_rule({
 hl.layer_rule({
 	name = "hw-osd-no-anim",
 	match = { namespace = "^hw-osd$" },
+	no_anim = true,
+})
+
+-- Layer rule for HUD menus (power, wifi, bluetooth)
+hl.layer_rule({
+	name = "hud-menu-no-anim",
+	match = { namespace = "^hud-(menu|backdrop)$" },
 	no_anim = true,
 })
 
