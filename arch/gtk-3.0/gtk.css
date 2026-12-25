@@ -1,0 +1,261 @@
+@define-color theme_fg_color #ffffff;
+@define-color theme_text_color #ffffff;
+@define-color theme_bg_color #0a0a0a;
+@define-color theme_base_color #0a0a0a;
+@define-color theme_selected_bg_color #ffffff;
+@define-color theme_selected_fg_color #0a0a0a;
+@define-color insensitive_bg_color #0a0a0a;
+@define-color insensitive_fg_color #484f58;
+@define-color insensitive_base_color #0a0a0a;
+@define-color theme_unfocused_fg_color #e6edf3;
+@define-color theme_unfocused_text_color #e6edf3;
+@define-color theme_unfocused_bg_color #0a0a0a;
+@define-color theme_unfocused_base_color #0a0a0a;
+@define-color theme_unfocused_selected_bg_color #222222;
+@define-color theme_unfocused_selected_fg_color #ffffff;
+@define-color unfocused_insensitive_color #484f58;
+@define-color borders #2e2e2e;
+@define-color unfocused_borders #202020;
+@define-color warning_color #d29922;
+@define-color error_color #eb4d4b;
+@define-color success_color #ffffff;
+@define-color wm_title #ffffff;
+@define-color wm_unfocused_title #8a8a8a;
+@define-color wm_highlight #2e2e2e;
+@define-color wm_bg #141414;
+@define-color wm_unfocused_bg #0a0a0a;
+@define-color content_view_bg #0a0a0a;
+@define-color placeholder_text_color #8a8a8a;
+@define-color text_view_bg #0a0a0a;
+
+* {
+  box-shadow: none;
+  text-shadow: none;
+  transition: none;
+}
+
+decoration,
+decoration:backdrop,
+.ssd decoration,
+.csd.popup decoration,
+tooltip.csd decoration,
+.solid-csd decoration {
+  border-radius: 0;
+  border: none;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+window,
+window.background,
+window.csd,
+.background,
+.background.csd,
+window.background.csd > stack.view,
+.csd filechooser,
+.background.csd > grid.horizontal > paned.horizontal > scrolledwindow,
+.background.csd > grid.horizontal > paned.horizontal > box.vertical > scrolledwindow,
+.background.csd box.vertical > actionbar > revealer > box,
+.background.csd box.vertical > revealer > actionbar > revealer > box,
+notebook,
+notebook.frame {
+  border-radius: 0;
+}
+
+window.background,
+.background,
+.view,
+textview text,
+treeview.view,
+iconview {
+  background-color: #0a0a0a;
+  color: #ffffff;
+}
+
+headerbar,
+headerbar.default-decoration,
+.titlebar,
+.titlebar.default-decoration,
+menubar,
+toolbar,
+.sidebar,
+placessidebar,
+statusbar,
+notebook > header {
+  background-color: #141414;
+  color: #ffffff;
+  border-color: #202020;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+headerbar:backdrop,
+.titlebar:backdrop {
+  background-color: #0a0a0a;
+  color: #8a8a8a;
+}
+
+popover.background,
+menu,
+.menu,
+tooltip,
+tooltip.background {
+  background-color: #0a0a0a;
+  color: #ffffff;
+  border: 1px solid #2e2e2e;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+entry,
+spinbutton,
+combobox button {
+  background-color: #141414;
+  color: #ffffff;
+  border: 1px solid #2e2e2e;
+  box-shadow: none;
+}
+
+entry:focus,
+spinbutton:focus {
+  border-color: #ffffff;
+}
+
+button {
+  background-color: #141414;
+  color: #ffffff;
+  border: 1px solid #2e2e2e;
+  box-shadow: none;
+}
+
+button:hover,
+combobox button:hover {
+  background-color: #222222;
+  border-color: #444444;
+  color: #ffffff;
+}
+
+button:checked,
+button:active,
+button.suggested-action {
+  background-color: #ffffff;
+  border-color: #ffffff;
+  color: #0a0a0a;
+}
+
+button.destructive-action {
+  background-color: #eb4d4b;
+  border-color: #eb4d4b;
+  color: #ffffff;
+}
+
+button.flat {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+button.flat:hover {
+  background-color: #222222;
+  border-color: #2e2e2e;
+}
+
+button.flat:checked {
+  background-color: #ffffff;
+  border-color: #ffffff;
+  color: #0a0a0a;
+}
+
+row:hover,
+treeview.view:hover,
+menuitem:hover,
+modelbutton:hover,
+placessidebar row:hover {
+  background-color: #222222;
+  color: #ffffff;
+}
+
+row:selected,
+row:selected:hover,
+treeview.view:selected,
+treeview.view:selected:hover,
+iconview:selected,
+.view:selected,
+flowbox flowboxchild:selected,
+selection,
+entry selection,
+label selection,
+textview text selection {
+  background-color: #ffffff;
+  color: #0a0a0a;
+}
+
+row:selected label,
+row:selected image,
+placessidebar row:selected label,
+placessidebar row:selected image {
+  color: #0a0a0a;
+}
+
+switch {
+  background-color: #242424;
+  border: 1px solid #2e2e2e;
+  box-shadow: none;
+}
+
+switch:checked {
+  background-color: #ffffff;
+  border-color: #ffffff;
+}
+
+switch slider {
+  background-color: #ffffff;
+  box-shadow: none;
+}
+
+switch:checked slider {
+  background-color: #0a0a0a;
+}
+
+scale trough,
+progressbar trough {
+  background-color: #262626;
+  border: none;
+}
+
+scale highlight,
+progressbar progress {
+  background-color: #ffffff;
+}
+
+scrollbar {
+  background-color: #0a0a0a;
+  border-color: #202020;
+}
+
+scrollbar slider {
+  background-color: #2e2e2e;
+}
+
+scrollbar slider:hover {
+  background-color: #8a8a8a;
+}
+
+notebook > header > tabs > tab:checked {
+  background-color: #222222;
+  color: #ffffff;
+  box-shadow: inset 0 -2px #ffffff;
+}
+
+.thunar #location-toolbar,
+.thunar .shortcuts-pane,
+.thunar statusbar,
+window.background.csd.thunar > grid.horizontal > paned.horizontal > scrolledwindow.frame.sidebar.shortcuts-pane {
+  background-color: #141414;
+  border-color: #202020;
+  border-radius: 0;
+}
+
+.thunar .sidebar .view:not(:hover):not(:selected) {
+  background-color: transparent;
+}

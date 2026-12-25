@@ -4,7 +4,7 @@ set -euo pipefail
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SWE_SERVICES=(kanata kitty nvim tmux zsh)
-ARCH_SERVICES=(hypr rofi swaync waybar)
+ARCH_SERVICES=(hypr rofi swaync waybar gtk)
 
 usage() {
   cat <<EOF
@@ -58,6 +58,13 @@ install_service() {
     rofi)   link_item "$DOTFILES_DIR/arch/rofi" "$HOME/.config/rofi" ;;
     swaync) link_item "$DOTFILES_DIR/arch/swaync" "$HOME/.config/swaync" ;;
     waybar) link_item "$DOTFILES_DIR/arch/waybar" "$HOME/.config/waybar" ;;
+    gtk)
+      link_item "$DOTFILES_DIR/arch/gtk-3.0/settings.ini" "$HOME/.config/gtk-3.0/settings.ini"
+      link_item "$DOTFILES_DIR/arch/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"
+      link_item "$DOTFILES_DIR/arch/gtk-4.0/settings.ini" "$HOME/.config/gtk-4.0/settings.ini"
+      link_item "$DOTFILES_DIR/arch/gtk-4.0/gtk.css" "$HOME/.config/gtk-4.0/gtk.css"
+      link_item "$DOTFILES_DIR/arch/gtk-4.0/gtk-dark.css" "$HOME/.config/gtk-4.0/gtk-dark.css"
+      ;;
     *)
       echo "[err] unknown service: $1" >&2
       usage >&2
