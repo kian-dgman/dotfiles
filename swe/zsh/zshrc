@@ -2,103 +2,202 @@
 # ~/.zshrc
 #
 
-# Path & Environment
-typeset -U path
+# Environment & PATH
+typeset -gU path fpath
 for _dir in \
     "$HOME/.local/bin" \
     "$HOME/.cargo/bin" \
     "/usr/local/go/bin" \
-    "/opt/apache-maven-3.8.8/bin" \
-    "/opt/apache-ant-1.10.14/bin" \
-    "/opt/gradle/gradle-8.10/bin"; do
+    "$HOME/.local/share/go/bin"; do
     [[ -d "$_dir" ]] && path=("$_dir" $path)
 done
 unset _dir
 
-[[ -f "$HOME/.ghcup/env" ]] && source "$HOME/.ghcup/env"
-export FZF_DEFAULT_COMMAND='fd --type f'
+if (( $+commands[nvim] )); then
+    export EDITOR='nvim'
+    export VISUAL='nvim'
+fi
+export PAGER='less'
+export LESS='-R -F -X'
 
-# History
+# History & Shell Options
 HISTFILE=~/.zsh_history
-HISTSIZE=10000
-SAVEHIST=10000
-setopt appendhistory incappendhistory hist_ignore_all_dups hist_ignore_space hist_reduce_blanks
+HISTSIZE=100000
+SAVEHIST=100000
+setopt extended_history share_history hist_ignore_all_dups hist_ignore_space hist_reduce_blanks hist_verify
+setopt auto_cd auto_pushd pushd_ignore_dups pushd_silent interactive_comments no_beep
+KEYTIMEOUT=1
 
 # Completions
-[[ -z "$LS_COLORS" ]] && eval "$(dircolors -b)"
+[[ -z "$LS_COLORS" ]] && (( $+commands[dircolors] )) && eval "$(dircolors -b)"
+zmodload zsh/complist
+autoload -Uz compinit
+() {
+    local -a zcd=(~/.zcompdump(N.mh+24))
+    if [[ -f ~/.zcompdump ]] && (( ! ${#zcd} )); then
+        compinit -C
+    else
+        compinit
+    fi
+}
+
 zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|=*' 'l:|=* r:|=*'
 zstyle ':completion:*' list-colors ${(s.:.)LS_COLORS}
+zstyle ':completion:*' use-cache on
+zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompcache"
+[[ -n "${terminfo[kcbt]}" ]] && bindkey "${terminfo[kcbt]}" reverse-menu-complete
+bindkey -M menuselect 'h' vi-backward-char
+bindkey -M menuselect 'j' vi-down-line-or-history
+bindkey -M menuselect 'k' vi-up-line-or-history
+bindkey -M menuselect 'l' vi-forward-char
 
-# Prompt & VCS
-autoload -Uz add-zsh-hook vcs_info
+# Keybindings
+bindkey -e
+zmodload zsh/terminfo 2>/dev/null
+autoload -Uz add-zsh-hook add-zle-hook-widget up-line-or-beginning-search down-line-or-beginning-search edit-command-line
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+zle -N edit-command-line
+
+_set_local_history() { zle set-local-history 1; }
+add-zle-hook-widget line-init _set_local_history
+
+bindkey '^X^E' edit-command-line
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+bindkey '^[[1;5C' forward-word
+bindkey '^[[1;5D' backward-word
+[[ -n "${terminfo[kcuu1]}" ]] && bindkey "${terminfo[kcuu1]}" up-line-or-beginning-search
+[[ -n "${terminfo[kcud1]}" ]] && bindkey "${terminfo[kcud1]}" down-line-or-beginning-search
+[[ -n "${terminfo[khome]}" ]] && bindkey "${terminfo[khome]}" beginning-of-line
+[[ -n "${terminfo[kend]}"  ]] && bindkey "${terminfo[kend]}"  end-of-line
+[[ -n "${terminfo[kdch1]}" ]] && bindkey "${terminfo[kdch1]}" delete-char
+
+# Prompt & Tmux VCS Sync
+autoload -Uz vcs_info
 setopt prompt_subst
 unsetopt prompt_sp
 
 zstyle ':vcs_info:*' enable git
 zstyle ':vcs_info:git:*' check-for-changes false
 zstyle ':vcs_info:git:*' formats '%F{#30363d}[%f%F{#ffffff}%b%f%F{#30363d}]%f'
-zstyle ':vcs_info:git:*' actionformats '%F{#30363d}[%f%F{#ffffff}%b%f%F{#8b949e}|%a%F{#30363d}]%f'
+zstyle ':vcs_info:git:*' actionformats '%F{#30363d}[%f%F{#ffffff}%b%f%F{#8b949e}|%a%f%F{#30363d}]%f'
 
 _vcs_last_pwd=""
 _vcs_last_head=""
+_prompt_vcs=""
+_prompt_ssh=""
+[[ -n "$SSH_CONNECTION" ]] && _prompt_ssh="%F{#484f58}%m%f "
 
 TRAPUSR1() {
     if [[ -o zle ]]; then
         vcs_info
         _vcs_last_head="$vcs_info_msg_0_"
+        _prompt_vcs=""
+        [[ -n "$vcs_info_msg_0_" ]] && _prompt_vcs=" $vcs_info_msg_0_"
         zle reset-prompt
     fi
 }
 
-_vcs_precmd() {
-    vcs_info
-    if [[ -n "$TMUX" ]] && (( $+commands[tmux] )); then
-        local cur_head="$vcs_info_msg_0_"
-        if [[ "$PWD" == "$_vcs_last_pwd" && "$cur_head" != "$_vcs_last_head" ]]; then
-            local repo_root=$(git rev-parse --show-toplevel 2>/dev/null)
-            if [[ -n "$repo_root" ]]; then
-                local pid cmd pane_path
-                while IFS=$'\t' read -r pid cmd pane_path; do
-                    [[ "$cmd" == "zsh" && "$pid" != "$$" ]] || continue
-                    [[ "$pane_path" == "$repo_root" || "$pane_path" == "$repo_root/"* ]] || continue
-                    kill -USR1 "$pid" 2>/dev/null
-                done < <(tmux list-panes -a -F $'#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}' 2>/dev/null)
-            fi
+_vcs_sync_panes() {
+    [[ -n "$TMUX" ]] && (( $+commands[tmux] )) || return
+    local cur_head="$vcs_info_msg_0_"
+    if [[ "$PWD" == "$_vcs_last_pwd" && "$cur_head" != "$_vcs_last_head" ]]; then
+        local repo_root=$(git rev-parse --show-toplevel 2>/dev/null)
+        if [[ -n "$repo_root" ]]; then
+            local pid cmd pane_path
+            while IFS=$'\t' read -r pid cmd pane_path; do
+                [[ "$cmd" == "zsh" && "$pid" != "$$" ]] || continue
+                [[ "$pane_path" == "$repo_root" || "$pane_path" == "$repo_root/"* ]] || continue
+                kill -USR1 "$pid" 2>/dev/null
+            done < <(tmux list-panes -a -F $'#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}' 2>/dev/null)
         fi
-        _vcs_last_pwd="$PWD"
-        _vcs_last_head="$cur_head"
     fi
+    _vcs_last_pwd="$PWD"
+    _vcs_last_head="$cur_head"
 }
-add-zsh-hook precmd _vcs_precmd
 
-PROMPT='%F{#8b949e}%3~%f ${vcs_info_msg_0_}
-%F{#ffffff}➜%f '
+_prompt_precmd() {
+    vcs_info
+    _prompt_vcs=""
+    [[ -n "$vcs_info_msg_0_" ]] && _prompt_vcs=" $vcs_info_msg_0_"
+
+    _vcs_sync_panes
+}
+
+add-zsh-hook precmd _prompt_precmd
+
+PROMPT='${_prompt_ssh}%F{#8b949e}%3~%f${_prompt_vcs}
+%(?.%F{#ffffff}.%F{#f85149})➜%f '
 
 # Virtualenv
+export VIRTUAL_ENV_DISABLE_PROMPT=1
+_auto_venv_root=""
+_in_load_venv=0
+
 load-venv() {
-    if [[ -d .venv ]]; then
-        source .venv/bin/activate
-    elif [[ -d venv ]]; then
-        source venv/bin/activate
-    elif [[ -n $VIRTUAL_ENV ]]; then
-        if [[ "$PWD" != "${VIRTUAL_ENV:h}"* ]]; then
+    (( _in_load_venv )) && return
+    _in_load_venv=1
+    local dir="$PWD" found=""
+    {
+        while true; do
+            if [[ -f "$dir/.venv/bin/activate" ]]; then
+                found="$dir/.venv"
+                break
+            elif [[ -f "$dir/venv/bin/activate" ]]; then
+                found="$dir/venv"
+                break
+            fi
+            [[ "$dir" == "/" ]] && break
+            dir="${dir:h}"
+        done
+
+        if [[ -n "$found" ]]; then
+            [[ "$VIRTUAL_ENV" != "$found" ]] && source "$found/bin/activate"
+            _auto_venv_root="${found:h}"
+        elif [[ -n "$VIRTUAL_ENV" && -n "$_auto_venv_root" && "$PWD/" != "$_auto_venv_root/"* ]]; then
             deactivate
+            _auto_venv_root=""
         fi
-    fi
+    } always {
+        _in_load_venv=0
+    }
 }
 add-zsh-hook chpwd load-venv
 load-venv
 
-# Aliases
+# Aliases & Tmux Helpers
 alias ls='ls --color=auto'
 alias grep='grep --color=auto'
 alias dev='tmux new-session -As dev'
 
-# Plugins
+reload-zsh() {
+    source ~/.zshrc
+    [[ -n "$TMUX" ]] && (( $+commands[tmux] )) || return 0
+    local pane_id cmd
+    while IFS=$'\t' read -r pane_id cmd; do
+        [[ "$cmd" == "zsh" && "$pane_id" != "$TMUX_PANE" ]] || continue
+        tmux send-keys -t "$pane_id" " source ~/.zshrc" C-m
+    done < <(tmux list-panes -a -F $'#{pane_id}\t#{pane_current_command}' 2>/dev/null)
+}
+
+# FZF & Plugins
+if (( $+commands[fd] )); then
+    export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
+    export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
+    export FZF_ALT_C_COMMAND='fd --type d --hidden --follow --exclude .git'
+fi
+export FZF_DEFAULT_OPTS='--color=fg:#8b949e,bg:#0a0a0a,hl:#ffffff,fg+:#ffffff,bg+:#222222,hl+:#ffffff,border:#30363d,pointer:#ffffff,marker:#ffffff,prompt:#ffffff,info:#484f58 --border=sharp --height=40% --layout=reverse'
+(( $+commands[fzf] )) && source <(fzf --zsh)
+
 if [[ -f ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
     source ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh
     ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=#30363d"
+    bindkey '^ ' autosuggest-accept
 fi
 
 if [[ -f ~/.zsh/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]]; then
