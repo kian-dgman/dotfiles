@@ -10,20 +10,6 @@ import sys
 import threading
 import time
 
-from gi.repository import Gio  # noqa: E402
-
-from layer_common import (
-    Gdk,
-    GLib,
-    Gtk,
-    Gtk4LayerShell,
-    acquire_lock,
-    get_active_monitor,
-    load_css,
-    select_monitor,
-    start_json_socket,
-)
-
 UID = os.getuid()
 LOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.lock"
 SOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.sock"
@@ -46,7 +32,7 @@ POWER_ACTIONS = [
     ("l", "", "Lock", ["hyprlock"]),
     ("s", "󰤄", "Suspend", ["systemctl", "suspend"]),
     ("h", "󰋊", "Hibernate", ["systemctl", "hibernate"]),
-    ("r", "󰜉", "Reboot", ["reboot"]),
+    ("r", "󰜉", "Reboot", ["systemctl", "reboot"]),
     ("p", "⏻", "Shutdown", ["systemctl", "poweroff"]),
 ]
 
@@ -631,8 +617,8 @@ class HudMenu:
         Gtk4LayerShell.set_namespace(self.backdrop, "hud-backdrop")
         Gtk4LayerShell.set_layer(self.backdrop, Gtk4LayerShell.Layer.OVERLAY)
         Gtk4LayerShell.set_keyboard_mode(self.backdrop, Gtk4LayerShell.KeyboardMode.NONE)
-        # -1 ignores Waybar's exclusive zone so clicks anywhere outside the card dismiss the menu.
-        Gtk4LayerShell.set_exclusive_zone(self.backdrop, -1)
+        # 0 respects Waybar's exclusive zone so Waybar module clicks switch views while clicks below dismiss.
+        Gtk4LayerShell.set_exclusive_zone(self.backdrop, 0)
         for edge in (
             Gtk4LayerShell.Edge.TOP,
             Gtk4LayerShell.Edge.BOTTOM,
@@ -677,6 +663,7 @@ class HudMenu:
         self.window.set_child(self.card)
 
         key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         self.window.add_controller(key_ctrl)
 
@@ -737,10 +724,35 @@ class HudMenu:
                 ch = key_name.lower()
                 for shortcut, _icon, _label, cmd in POWER_ACTIONS:
                     if ch == shortcut:
-                        self.hide()
-                        subprocess.Popen(cmd)
+                        self._run_power_action(cmd)
                         return True
         return False
+
+    def _run_power_action(self, cmd):
+        self.hide()
+
+        def worker():
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                subprocess.Popen(["notify-send", "-u", "critical", "Power action failed", str(exc)])
+                return
+            try:
+                _out, err = proc.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                return
+            if proc.returncode != 0:
+                msg = (err or "").strip().splitlines()
+                detail = msg[0] if msg else f"{' '.join(cmd)} exited {proc.returncode}"
+                subprocess.Popen(["notify-send", "-u", "critical", "Power action failed", detail])
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _clear_card(self):
         child = self.card.get_first_child()
@@ -899,7 +911,7 @@ class HudMenu:
                     icon,
                     label,
                     shortcut.upper(),
-                    on_click=lambda _b, c=cmd: (self.hide(), subprocess.Popen(c)),
+                    on_click=lambda _b, c=cmd: self._run_power_action(c),
                 )
             )
 
@@ -1333,6 +1345,7 @@ class HudMenu:
             self._dismiss_swaync()
             self.backdrop.set_visible(True)
             self.backdrop.present()
+        Gtk4LayerShell.set_keyboard_mode(self.window, Gtk4LayerShell.KeyboardMode.EXCLUSIVE)
         self.window.set_visible(True)
         self.window.present()
 
@@ -1369,30 +1382,55 @@ class HudMenu:
         self.backdrop.set_visible(False)
 
 
+def _try_send(payload):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1.0)
+            sock.connect(SOCK_PATH)
+            sock.sendall(payload)
+            return True
+    except OSError:
+        return False
+
+
 def send_menu_command(view):
     payload = (json.dumps({"menu": view}) + "\n").encode("utf-8")
-    for attempt in range(2):
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                sock.settimeout(1.0)
-                sock.connect(SOCK_PATH)
-                sock.sendall(payload)
-                return
-        except OSError:
-            if attempt == 0:
-                subprocess.Popen(
-                    [sys.executable, os.path.abspath(__file__), "--daemon"],
-                    start_new_session=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                for _ in range(40):
-                    if os.path.exists(SOCK_PATH):
-                        break
-                    time.sleep(0.05)
+    if _try_send(payload):
+        return
+    subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), "--daemon"],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    for _ in range(40):
+        time.sleep(0.05)
+        if _try_send(payload):
+            return
+
+
+def _ensure_gtk():
+    global Gio, Gdk, GLib, Gtk, Gtk4LayerShell
+    global acquire_lock, get_active_monitor, load_css, select_monitor, start_json_socket
+    if "Gtk" in globals():
+        return
+    import layer_common
+    from gi.repository import Gio as _Gio
+
+    Gio = _Gio
+    Gdk = layer_common.Gdk
+    GLib = layer_common.GLib
+    Gtk = layer_common.Gtk
+    Gtk4LayerShell = layer_common.Gtk4LayerShell
+    acquire_lock = layer_common.acquire_lock
+    get_active_monitor = layer_common.get_active_monitor
+    load_css = layer_common.load_css
+    select_monitor = layer_common.select_monitor
+    start_json_socket = layer_common.start_json_socket
 
 
 def run_daemon():
+    _ensure_gtk()
     _lock = acquire_lock(LOCK_PATH)
     os.environ.setdefault("GDK_BACKEND", "wayland")
 

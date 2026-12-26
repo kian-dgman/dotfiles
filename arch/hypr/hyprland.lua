@@ -59,7 +59,6 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("hypridle")
 	hl.exec_cmd("systemctl --user start hyprpolkitagent")
 	hl.exec_cmd("systemctl --user start --no-block swaync.service")
-	hl.exec_cmd("waybar &")
 	hl.exec_cmd(hypr_scripts .. "/autohide/waybar.py &")
 	hl.exec_cmd(hypr_scripts .. "/autohide/rofi.py &")
 	hl.exec_cmd(hypr_scripts .. "/autohide/swaync.py &")
@@ -352,11 +351,11 @@ hl.window_rule({
 	no_focus = true,
 })
 
--- Layer rules for Waybar autohide overlay behavior
+-- Layer rule for Waybar slide-down animation from top
 hl.layer_rule({
-	name = "waybar-no-anim",
+	name = "waybar-slide",
 	match = { namespace = "^waybar$" },
-	no_anim = true,
+	animation = "slide top",
 })
 
 -- Layer rule for Rofi slide animation from left

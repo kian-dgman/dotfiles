@@ -25,7 +25,7 @@ dotfiles/
 └── arch/                            # Arch Linux + Hyprland desktop stack
     ├── gtk-3.0/, gtk-4.0/           # Monochrome GTK settings & CSS overrides
     ├── rofi/                        # App & clipboard launcher (left-edge autohide)
-    ├── waybar/                      # Top bar (exclusive=true, start_hidden=true)
+    ├── waybar/                      # Top bar (exclusive=true, edge-spawned)
     ├── swaync/                      # Notification center + quick controls + profile dock
     └── hypr/                        # Hyprland Lua config + daemons & scripts
 ```
@@ -46,9 +46,9 @@ dotfiles/
 
 Configured natively in Lua via [arch/hypr/hyprland.lua](arch/hypr/hyprland.lua) (`hyprland >= 0.57`):
 
-- **Autostart:** Runs `monitor_switch.py --once` and spawns `monitor_switch.py --daemon`, `hypridle`, `hyprpolkitagent`, `systemctl --user start --no-block swaync.service` (avoids systemd D-Bus activation race), `waybar`, `autohide/{waybar,rofi,swaync}.py`, `workspace_notify.py`, `osd_notify.py`, `hud_menu.py`, `hyprpaper`, `cliphist` `wl-paste` watchers, `session/{restore,daemon}.sh`, and `batsignal`.
+- **Autostart:** Runs `monitor_switch.py --once` and spawns `monitor_switch.py --daemon`, `hypridle`, `hyprpolkitagent`, `systemctl --user start --no-block swaync.service` (avoids systemd D-Bus activation race), `autohide/{waybar,rofi,swaync}.py`, `workspace_notify.py`, `osd_notify.py`, `hud_menu.py`, `hyprpaper`, `cliphist` `wl-paste` watchers, `session/{restore,daemon}.sh`, and `batsignal`.
 - **Layer rules & animations:**
-  - `waybar`: `no_anim = true`, `"exclusive": true`, `"start_hidden": true` (pushes tiled windows down when visible instead of overlapping).
+  - `waybar`: `animation = "slide top"`, `"exclusive": true`, spawned on hover/keybind instead of `start_hidden` (pushes tiled windows down when visible instead of overlapping).
   - `rofi`: `animation = "slide left"`.
   - `swaync-control-center`: `animation = "slide right"`, `layer = "top"`.
   - `swaync-notification-window`, `workspace-osd`: `animation = "popin 85%"`.
@@ -60,7 +60,7 @@ Configured natively in Lua via [arch/hypr/hyprland.lua](arch/hypr/hyprland.lua) 
 
 All three autohide controllers under `arch/hypr/scripts/autohide/` share `common.py` (direct Hyprland Unix socket IPC via `hypr_ipc` and `/proc` scanning) and use aligned edge timing (`DWELL_TIME = 0.05`s, `ACTIVE_POLL = 0.015`s, `IDLE_POLL = 0.05`s, `time.monotonic()`):
 
-- **`waybar.py`:** Top edge (`rel_y <= 3`), waits for readiness on launch, holds open while `hud-menu` is visible.
+- **`waybar.py`:** Top edge (`rel_y <= 5`, `DWELL_CANCEL_Y = 12`, `EXIT_DWELL = 0.18`s), spawns/terminates `waybar` on hover with boot-cursor arming (`armed`), `0.2`s open grace, `0.3`s close cooldown, `Super+N` ownership separation, and holds open while `hud-menu` is visible.
 - **`rofi.py`:** Left edge (`rel_x <= 3`).
 - **`swaync.py`:** Right edge (`rel_x >= mon["w"] - 5`, `rel_y > 35`) using a persistent `Gio.DBusProxy` (`DO_NOT_AUTO_START`) to `org.erikreider.swaync.cc`. Automatically closes SwayNC when `hud-menu` or `rofi` opens or when the cursor hits the top bar trigger strip (`rel_y <= 3`), and syncs `profile-active.css` when `org.freedesktop.UPower.PowerProfiles` `ActiveProfile` changes.
 - **Persistent GTK4 Daemons:** `layer_common.py` loads `libgtk4-layer-shell.so.0` with `RTLD_GLOBAL` prior to GTK initialization and serves Unix domain JSON sockets (`/tmp/hypr-hud-menu-$UID.sock`, `/tmp/hypr-hw-osd-$UID.sock`).

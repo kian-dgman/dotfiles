@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Reveal Waybar when the cursor dwells at the top screen edge."""
+"""Spawn Waybar on top-edge hover and close it when the cursor leaves."""
 
-import json
 import subprocess
 import time
 
@@ -9,8 +8,8 @@ from common import (
     current_monitor,
     get_cursor_pos,
     get_monitor_bounds,
-    hypr_ipc,
     is_fullscreen,
+    is_layer_open,
     is_process_running,
     wayland_env,
 )
@@ -19,66 +18,40 @@ TOP_THRESHOLD = 5
 DWELL_CANCEL_Y = 12
 BAR_HEIGHT = 35
 DWELL_TIME = 0.05
+EXIT_DWELL = 0.18
+OPEN_GRACE = 0.2
+CLOSE_COOLDOWN = 0.3
 ACTIVE_POLL = 0.015
 IDLE_POLL = 0.05
-TRANSITION_TIMEOUT = 0.25
 
 
-def toggle_waybar():
-    subprocess.run(["pkill", "-SIGUSR1", "-x", "waybar"])
-
-
-def get_waybar_layer_state():
-    """Return (has_layer, is_visible, hud_open), or None on IPC failure."""
-    out = hypr_ipc("j/layers")
-    if not out:
-        return None
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-
-    has_layer = False
-    is_visible = False
-    hud_open = False
-    for monitor_data in data.values():
-        for lvl, layers in monitor_data.get("levels", {}).items():
-            for layer in layers:
-                ns = layer.get("namespace")
-                if ns == "waybar":
-                    has_layer = True
-                    try:
-                        if int(lvl) >= 2:
-                            is_visible = True
-                    except (TypeError, ValueError):
-                        pass
-                elif ns == "hud-menu":
-                    hud_open = True
-    return has_layer, is_visible, hud_open
-
-
-def wait_for_waybar_ready(proc, timeout=3.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return False
-        state = get_waybar_layer_state()
-        if state is not None and state[0]:
-            time.sleep(0.02)
-            return True
-        time.sleep(0.02)
-    return False
+def stop_waybar(proc=None):
+    """Terminate Waybar and reap the child process if owned by this daemon."""
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            pass
+    if proc is None or proc.poll() is None:
+        subprocess.run(["pkill", "-x", "waybar"], check=False)
+    if proc is not None:
+        proc.poll()
 
 
 class WaybarAutohide:
     def __init__(self, now=None):
         if now is None:
             now = time.monotonic()
+        self.proc = None
+        self.opened_by_hover = False
+        self.open_time = 0.0
+        self.last_close = -CLOSE_COOLDOWN
+        self.was_running = False
+        # Defer arming until the first valid cursor read so a boot-time y=0 cursor won't trigger reveal.
+        self.armed = None
         self.edge_enter_time = None
-        self.pending_visible = None
-        self.pending_deadline = 0.0
+        self.exit_enter_time = None
         self.monitors = get_monitor_bounds()
         self.last_mon_check = now
 
@@ -100,61 +73,68 @@ class WaybarAutohide:
 
         mon = current_monitor(self.monitors, cx, cy)
         rel_y = cy - mon["y"]
-        running = is_process_running("waybar")
-        if running:
-            state = get_waybar_layer_state()
-            if state is None:
-                return ACTIVE_POLL if rel_y <= BAR_HEIGHT else IDLE_POLL
-            has_layer, visible, hud_open = state
+        if self.armed is None:
+            self.armed = rel_y > TOP_THRESHOLD
+
+        running = is_process_running("waybar", self.proc)
+        if not running:
+            if self.proc is not None and self.proc.poll() is not None:
+                self.proc = None
+            if self.opened_by_hover or (self.was_running and rel_y <= TOP_THRESHOLD):
+                self.armed = False
+                self.last_close = now
+            if self.opened_by_hover:
+                self.opened_by_hover = False
+                self.exit_enter_time = None
+            if rel_y > BAR_HEIGHT:
+                self.armed = True
+
+            self.exit_enter_time = None
+            if is_fullscreen() or not self.armed or (now - self.last_close <= CLOSE_COOLDOWN):
+                self.edge_enter_time = None
+            elif rel_y <= TOP_THRESHOLD:
+                if self.edge_enter_time is None:
+                    self.edge_enter_time = now
+            elif rel_y > DWELL_CANCEL_Y:
+                self.edge_enter_time = None
+
+            if self.edge_enter_time is not None and now - self.edge_enter_time >= DWELL_TIME:
+                self.proc = subprocess.Popen(["waybar"], env=wayland_env(), start_new_session=True)
+                self.opened_by_hover = True
+                self.open_time = now
+                self.armed = False
+                self.edge_enter_time = None
+        elif self.opened_by_hover:
+            self.edge_enter_time = None
+            hud_open = is_layer_open("hud-menu")
+            if not hud_open and is_fullscreen():
+                stop_waybar(self.proc)
+                self.proc = None
+                self.opened_by_hover = False
+                self.last_close = now
+                self.exit_enter_time = None
+            elif not hud_open and rel_y > BAR_HEIGHT and (now - self.open_time > OPEN_GRACE):
+                if self.exit_enter_time is None:
+                    self.exit_enter_time = now
+                elif now - self.exit_enter_time >= EXIT_DWELL:
+                    stop_waybar(self.proc)
+                    self.proc = None
+                    self.opened_by_hover = False
+                    self.last_close = now
+                    self.exit_enter_time = None
+            else:
+                self.exit_enter_time = None
         else:
-            has_layer, visible, hud_open = False, False, False
-            self.pending_visible = None
-
-        if self.pending_visible is not None:
-            if visible == self.pending_visible or now >= self.pending_deadline:
-                self.pending_visible = None
-
-        if visible and self.pending_visible is not False:
             self.edge_enter_time = None
-        elif rel_y <= TOP_THRESHOLD:
-            if self.edge_enter_time is None:
-                self.edge_enter_time = now
-        elif rel_y > DWELL_CANCEL_Y:
-            self.edge_enter_time = None
+            self.exit_enter_time = None
 
-        if self.pending_visible is None:
-            if visible:
-                if not hud_open and (rel_y > BAR_HEIGHT or is_fullscreen()):
-                    toggle_waybar()
-                    self.pending_visible = False
-                    self.pending_deadline = now + TRANSITION_TIMEOUT
-                    self.edge_enter_time = None
-            elif self.edge_enter_time is not None and now - self.edge_enter_time >= DWELL_TIME:
-                if is_fullscreen():
-                    self.edge_enter_time = None
-                elif not running:
-                    self.edge_enter_time = None
-                    proc = subprocess.Popen(["waybar"], env=wayland_env())
-                    if wait_for_waybar_ready(proc):
-                        pos2 = get_cursor_pos(default=None)
-                        state2 = get_waybar_layer_state()
-                        if pos2 is not None and state2 is not None:
-                            m2 = current_monitor(self.monitors, pos2[0], pos2[1])
-                            if pos2[1] - m2["y"] <= BAR_HEIGHT and not is_fullscreen() and not state2[1]:
-                                toggle_waybar()
-                                self.pending_visible = True
-                                self.pending_deadline = time.monotonic() + TRANSITION_TIMEOUT
-                elif has_layer:
-                    toggle_waybar()
-                    self.pending_visible = True
-                    self.pending_deadline = now + TRANSITION_TIMEOUT
-                    self.edge_enter_time = None
+        self.was_running = running
 
         active = (
-            visible
-            or self.edge_enter_time is not None
-            or self.pending_visible is not None
-            or rel_y <= BAR_HEIGHT
+            self.edge_enter_time is not None
+            or self.exit_enter_time is not None
+            or self.opened_by_hover
+            or rel_y <= 40
         )
         return ACTIVE_POLL if active else IDLE_POLL
 

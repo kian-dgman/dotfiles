@@ -19,6 +19,7 @@ from common import (
 )
 
 RIGHT_THRESHOLD = 5
+DWELL_CANCEL_X = 12
 TOP_BAR_TRIGGER = 3
 BAR_HEIGHT = 35
 SWAYNC_WIDTH = 468
@@ -171,12 +172,17 @@ def main():
             monitors = get_monitor_bounds()
             last_mon_check = now
 
-        cx, cy = get_cursor_pos()
+        pos = get_cursor_pos(default=None)
+        if pos is None:
+            time.sleep(IDLE_POLL)
+            continue
+        cx, cy = pos
         mon = current_monitor(monitors, cx, cy)
         rel_x = cx - mon["x"]
         rel_y = cy - mon["y"]
 
-        if not is_process_running("swaync"):
+        cc_proxy, _ = _get_cc_proxy()
+        if cc_proxy is None and not is_process_running("swaync"):
             subprocess.Popen(
                 ["systemctl", "--user", "start", "--no-block", "swaync.service"],
                 env=wayland_env(),
@@ -195,22 +201,24 @@ def main():
                 last_swaync_close = now
                 exit_enter_time = None
 
-        if not swaync_opened_by_hover and rel_x < mon["w"] - 50:
+        if not swaync_opened_by_hover and rel_x < mon["w"] - DWELL_CANCEL_X:
             swaync_armed = True
 
-        if rel_x >= mon["w"] - RIGHT_THRESHOLD and rel_y > BAR_HEIGHT:
+        in_trigger = rel_x >= mon["w"] - RIGHT_THRESHOLD and rel_y > BAR_HEIGHT
+        in_dwell_band = rel_x >= mon["w"] - DWELL_CANCEL_X and rel_y > BAR_HEIGHT
+
+        if not swaync_opened_by_hover and (in_trigger or (edge_enter_time is not None and in_dwell_band)):
             exit_enter_time = None
-            if is_fullscreen() or _is_overlay_blocking():
+            if not swaync_armed or (now - last_swaync_close <= 0.3) or is_fullscreen() or _is_overlay_blocking():
                 edge_enter_time = None
-            elif not swaync_opened_by_hover and swaync_armed and (now - last_swaync_close > 0.3):
-                if edge_enter_time is None:
+            else:
+                if edge_enter_time is None and in_trigger:
                     edge_enter_time = now
-                elif now - edge_enter_time >= DWELL_TIME:
+                if edge_enter_time is not None and now - edge_enter_time >= DWELL_TIME:
                     if is_swaync_panel_open():
                         swaync_armed = False
                         edge_enter_time = None
                     else:
-                        _sync_profile_if_changed()
                         if set_swaync_visible(True):
                             swaync_opened_by_hover = True
                             swaync_seen_open = False
@@ -218,8 +226,7 @@ def main():
                             last_open_check = now
                             swaync_armed = False
                             edge_enter_time = None
-            else:
-                edge_enter_time = None
+                            _sync_profile_if_changed()
         elif swaync_opened_by_hover:
             edge_enter_time = None
             if _is_overlay_blocking():
