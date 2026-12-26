@@ -35,11 +35,12 @@
   "widgets": [
     "title",
     "dnd",
+    "notifications",
     "mpris",
     "volume",
     "backlight",
     "buttons-grid",
-    "notifications"
+    "buttons-grid#profile"
   ],
   "widget-config": {
     "notifications": {
@@ -54,7 +55,7 @@
       "text": "Do Not Disturb"
     },
     "mpris": {
-      "blacklist": [],
+      "blacklist": ["(^|\\.)playerctld$"],
       "autohide": true,
       "show-album-art": "always",
       "loop-carousel": false
@@ -72,37 +73,74 @@
       "min": 0
     },
     "buttons-grid": {
-      "buttons-per-row": 6,
+      "buttons-per-row": 4,
       "actions": [
         {
           "label": "󰖩",
           "type": "toggle",
           "active": true,
-          "command": "sh -c '[[ $SWAYNC_TOGGLE_STATE == true ]] && nmcli radio wifi on || nmcli radio wifi off'",
-          "update-command": "nmcli radio wifi | grep -q 'enabled' && echo true || echo false"
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh wifi-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh wifi-status"
         },
         {
           "label": "",
           "type": "toggle",
           "active": true,
-          "command": "sh -c '[[ $SWAYNC_TOGGLE_STATE == true ]] && bluetoothctl power on || bluetoothctl power off'",
-          "update-command": "bluetoothctl show | grep -q 'Powered: yes' && echo true || echo false"
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh bt-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh bt-status"
         },
         {
-          "label": "",
-          "command": "hyprlock"
+          "label": "󰅶",
+          "type": "toggle",
+          "active": false,
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh caffeine-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh caffeine-status"
         },
         {
-          "label": "󰤄",
-          "command": "systemctl suspend"
+          "label": "󰚩",
+          "type": "toggle",
+          "active": false,
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh ollama-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh ollama-status"
         },
         {
-          "label": "󰜉",
-          "command": "reboot"
+          "label": "󰄀",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh screenshot-cc"
         },
         {
-          "label": "⏻",
-          "command": "systemctl poweroff"
+          "label": "󰑊",
+          "type": "toggle",
+          "active": false,
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh rec-toggle --cc",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh rec-status"
+        },
+        {
+          "label": "󰍬",
+          "type": "toggle",
+          "active": true,
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-status"
+        },
+        {
+          "label": "󰅌",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh clipboard"
+        }
+      ]
+    },
+    "buttons-grid#profile": {
+      "buttons-per-row": 3,
+      "actions": [
+        {
+          "label": "󰾆 Saver",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-profile power-saver"
+        },
+        {
+          "label": "󰾅 Balanced",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-profile balanced"
+        },
+        {
+          "label": "󰓅 Perf",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-profile performance"
         }
       ]
     }

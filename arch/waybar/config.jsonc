@@ -4,7 +4,7 @@
     "start_hidden": true,
     "layer": "top",
     "position": "top",
-    "exclusive": false,
+    "exclusive": true,
     "passthrough": false,
     "height": 32,
     // "width": 1280, // Waybar width
@@ -71,7 +71,7 @@
         "format-plugged": "{capacity}% ",
         "tooltip-format": "{capacity}% · {timeTo}\n{power} W · {health}% health · {cycles} cycles\nClick: Battery · Right-click: Cycle profile",
         "on-click": "$HOME/.config/hypr/scripts/hud_menu.py --show battery",
-        "on-click-right": "sh -c 'cur=$(powerprofilesctl get); case \"$cur\" in power-saver) powerprofilesctl set balanced ;; balanced) powerprofilesctl set performance ;; *) powerprofilesctl set power-saver ;; esac'",
+        "on-click-right": "$HOME/.config/hypr/scripts/swaync_actions.sh profile-cycle",
         "format-icons": ["", "", "", "", ""]
     },
     "network": {

@@ -1,3 +1,5 @@
+@import url("profile-active.css");
+
 /* Opaque Monochrome HUD theme — zero blur, zero box-shadows, zero transitions for speed */
 
 :root {
@@ -312,7 +314,7 @@ blankwindow,
 
 .widget-buttons-grid flowboxchild > button {
   background: var(--card-bg);
-  color: #e6edf3;
+  color: var(--text-muted);
   border: 1px solid var(--border-subtle);
   border-radius: var(--card-radius);
   min-height: 42px;
@@ -330,16 +332,48 @@ blankwindow,
 }
 
 .widget-buttons-grid flowboxchild > button.active,
-.widget-buttons-grid flowboxchild > button.toggle:checked {
+.widget-buttons-grid flowboxchild > button.toggle:checked,
+.widget-buttons-grid flowboxchild > button:checked {
   background: var(--accent-solid);
   color: var(--accent-ink);
   border-color: var(--accent-solid);
 }
 
 .widget-buttons-grid flowboxchild > button.active:hover,
-.widget-buttons-grid flowboxchild > button.toggle:checked:hover {
+.widget-buttons-grid flowboxchild > button.toggle:checked:hover,
+.widget-buttons-grid flowboxchild > button:checked:hover {
   background: #e0e0e0;
   color: var(--accent-ink);
+}
+
+.widget-buttons-grid.profile {
+  background: var(--card-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--card-radius);
+  padding: 3px;
+  margin: 4px 2px 0 2px;
+}
+
+.widget-buttons-grid.profile flowboxchild {
+  padding: 1px;
+}
+
+.widget-buttons-grid.profile flowboxchild > button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--pill-radius);
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  outline: none;
+}
+
+.widget-buttons-grid.profile flowboxchild > button:hover {
+  background: var(--card-hover);
+  border-color: var(--border-strong);
+  color: var(--text-color);
 }
 
 /* ============================================================

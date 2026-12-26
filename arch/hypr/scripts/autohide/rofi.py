@@ -16,8 +16,10 @@ from common import (
 LEFT_THRESHOLD = 5
 BAR_HEIGHT = 35
 ROFI_WIDTH = 468
-DWELL_TIME = 0.4
+DWELL_TIME = 0.05
 EXIT_DWELL = 0.18
+ACTIVE_POLL = 0.015
+IDLE_POLL = 0.05
 
 
 def main():
@@ -30,10 +32,10 @@ def main():
     exit_enter_time = None
 
     monitors = get_monitor_bounds()
-    last_mon_check = time.time()
+    last_mon_check = time.monotonic()
 
     while True:
-        now = time.time()
+        now = time.monotonic()
         if now - last_mon_check > 5.0:
             monitors = get_monitor_bounds()
             last_mon_check = now
@@ -85,8 +87,13 @@ def main():
             edge_enter_time = None
             exit_enter_time = None
 
-        active = edge_enter_time is not None or exit_enter_time is not None or rofi_opened_by_hover
-        time.sleep(0.02 if active else 0.05)
+        active = (
+            edge_enter_time is not None
+            or exit_enter_time is not None
+            or rofi_opened_by_hover
+            or rel_x <= 40
+        )
+        time.sleep(ACTIVE_POLL if active else IDLE_POLL)
 
 
 if __name__ == "__main__":

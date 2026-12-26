@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import errno
 import json
 import os
 import re
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import threading
 import time
+
+from gi.repository import Gio  # noqa: E402
 
 from layer_common import (
     Gdk,
@@ -528,6 +531,7 @@ def query_battery():
         "charge_path": "",
         "charge_types": [],
         "active_charge": "",
+        "charge_error": "",
     }
 
     if bat_dir:
@@ -558,16 +562,26 @@ def query_battery():
                 info["time_str"] = _format_duration((e_full - e_now) / p_now)
 
         ct_path = os.path.join(bat_dir, "charge_types")
-        ct_raw = _read_sysfs(ct_path)
-        if ct_raw:
-            info["charge_path"] = ct_path
-            for tok in ct_raw.split():
-                if tok.startswith("[") and tok.endswith("]"):
-                    clean = tok[1:-1]
-                    info["active_charge"] = clean
-                else:
-                    clean = tok
-                info["charge_types"].append(clean)
+        if os.path.exists(ct_path):
+            try:
+                with open(ct_path, "r") as f:
+                    ct_raw = f.read().strip()
+            except OSError as exc:
+                ct_raw = ""
+                if exc.errno == errno.EINVAL:
+                    # ideapad_acpi returns EINVAL when both Fast and Long_Life EC bits are set.
+                    info["charge_path"] = ct_path
+                    info["charge_types"] = list(CHARGE_TYPE_META.keys())
+                    info["charge_error"] = "Charge mode unreadable — pick a mode to reset"
+            if ct_raw:
+                info["charge_path"] = ct_path
+                for tok in ct_raw.split():
+                    if tok.startswith("[") and tok.endswith("]"):
+                        clean = tok[1:-1]
+                        info["active_charge"] = clean
+                    else:
+                        clean = tok
+                    info["charge_types"].append(clean)
 
     rc, prof_out, _ = run_cmd(["powerprofilesctl", "get"], timeout=3)
     active_profile = prof_out.strip() if rc == 0 else ""
@@ -703,16 +717,9 @@ class HudMenu:
     def _on_card_leave(self, *_args):
         self._schedule_hover_hide()
 
-    def _on_backdrop_motion(self, _ctrl, x, y):
-        if not self.visible or self.win_motion.get_property("contains-pointer"):
+    def _on_backdrop_motion(self, _ctrl, _x, _y):
+        if not self.visible or not self.entered_card or self.win_motion.get_property("contains-pointer"):
             return
-        if not self.entered_card:
-            bw = self.backdrop.get_width()
-            cw = self.window.get_width() or 330
-            left = max(0, bw - 8 - cw)
-            if y <= 40 and x >= left - 36:
-                self._cancel_exit_timer()
-                return
         self._schedule_hover_hide()
 
     def _on_key_pressed(self, _ctrl, keyval, _keycode, _state):
@@ -1081,7 +1088,7 @@ class HudMenu:
     def _build_volume_row(self, key, icon_on, icon_off, vol, muted, on_mute, on_volume):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
 
-        mute_btn = Gtk.Button(label=icon_off if muted or vol == 0 else icon_on)
+        mute_btn = Gtk.Button(label=icon_off if muted else icon_on)
         mute_btn.add_css_class("hud-icon-btn")
         mute_btn.connect("clicked", lambda _b: on_mute())
         row.append(mute_btn)
@@ -1264,12 +1271,15 @@ class HudMenu:
                 )
 
         if not status_msg:
-            meta_parts = []
-            if info["health"] is not None:
-                meta_parts.append(f"{info['health']}% health")
-            if info["cycles"] is not None:
-                meta_parts.append(f"{info['cycles']} cycles")
-            status_msg = " · ".join(meta_parts)
+            if info["charge_error"]:
+                status_msg = info["charge_error"]
+            else:
+                meta_parts = []
+                if info["health"] is not None:
+                    meta_parts.append(f"{info['health']}% health")
+                if info["cycles"] is not None:
+                    meta_parts.append(f"{info['cycles']} cycles")
+                status_msg = " · ".join(meta_parts)
 
         self._append_status(status_msg, is_error=is_error)
 
@@ -1320,10 +1330,29 @@ class HudMenu:
         self._clear_card()
         builder()
         if not was_visible:
+            self._dismiss_swaync()
             self.backdrop.set_visible(True)
             self.backdrop.present()
         self.window.set_visible(True)
         self.window.present()
+
+    def _dismiss_swaync(self):
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus.call(
+                "org.erikreider.swaync.cc",
+                "/org/erikreider/swaync/cc",
+                "org.erikreider.swaync.cc",
+                "SetVisibility",
+                GLib.Variant("(b)", (False,)),
+                None,
+                Gio.DBusCallFlags.NO_AUTO_START,
+                500,
+                None,
+                None,
+            )
+        except GLib.Error:
+            pass
 
     def hide(self):
         self._cancel_exit_timer()

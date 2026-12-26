@@ -2,3 +2,4 @@ __pycache__/
 *.py[cod]
 arch/hypr/monitors.conf
 arch/hypr/monitors.lua
+arch/swaync/profile-active.css

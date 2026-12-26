@@ -39,7 +39,7 @@ Existing target files/directories are backed up with a `.bak.<timestamp>` suffix
 
 ### `arch`
 * **Hyprland stack:** `hyprland >= 0.57` (for native Lua config `hyprland.lua`), `hypridle`, `hyprlock`, `hyprpaper`, `hyprpolkitagent`, `waybar`, `rofi`, `swaync`, `nwg-displays`
-* **Script runtime deps:** `python3`, `gtk4-layer-shell`, `python-gobject`, `python-cairo`, `jq`, `socat`, `playerctl`, `brightnessctl`, `grim`, `slurp`, `wl-copy`, `batsignal`, `nm-applet`, `blueman-applet`, `pavucontrol`, `thunar`, `tumbler`, `ffmpegthumbnailer`
+* **Script runtime deps:** `python3`, `gtk4-layer-shell`, `python-gobject`, `python-cairo`, `jq`, `socat`, `playerctl`, `brightnessctl`, `grim`, `slurp`, `wl-copy`, `wf-recorder`, `cliphist`, `satty`, `batsignal`, `nm-applet`, `blueman-applet`, `pavucontrol`, `thunar`, `tumbler`, `ffmpegthumbnailer`
 
 ## Hardware / Machine Notes
 

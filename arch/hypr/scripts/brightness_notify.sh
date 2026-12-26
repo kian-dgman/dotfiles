@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 ACTION="$1"
-SOCK="/tmp/hypr-hw-osd-$(id -u).sock"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$ACTION" in
     up)
@@ -24,4 +24,4 @@ else
     ICON="󰃞"
 fi
 
-[ -S "$SOCK" ] && printf '{"icon":"%s","label":"%s%%","value":%s,"muted":false}\n' "$ICON" "$PERCENT" "$PERCENT" | socat -u - UNIX-CONNECT:"$SOCK" 2>/dev/null || true
+"$SCRIPT_DIR/osd_send.sh" "{\"icon\":\"$ICON\",\"label\":\"${PERCENT}%\",\"value\":$PERCENT,\"muted\":false}"

@@ -33,7 +33,11 @@ local browser = "firefox"
 local menu = "bash -c 'pkill -INT -x rofi || rofi -show drun &'"
 local waybar = "bash -c 'pkill waybar || waybar &'"
 local swaync = "swaync-client -t -sw"
-local screenshot = 'grim -g "$(slurp -d)" - | wl-copy'
+local actions = os.getenv("HOME") .. "/.config/hypr/scripts/swaync_actions.sh"
+local screenshot = actions .. " screenshot"
+local screenshot_edit = actions .. " screenshot-edit"
+local screen_record = actions .. " rec-toggle"
+local clipboard = actions .. " clipboard"
 
 local previous = "playerctl previous"
 local next_track = "playerctl next"
@@ -54,7 +58,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("python3 " .. monitor_switch .. " --daemon &")
 	hl.exec_cmd("hypridle")
 	hl.exec_cmd("systemctl --user start hyprpolkitagent")
-	hl.exec_cmd("swaync")
+	hl.exec_cmd("systemctl --user start --no-block swaync.service")
 	hl.exec_cmd("waybar &")
 	hl.exec_cmd(hypr_scripts .. "/autohide/waybar.py &")
 	hl.exec_cmd(hypr_scripts .. "/autohide/rofi.py &")
@@ -63,6 +67,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd(hypr_scripts .. "/osd_notify.py &")
 	hl.exec_cmd(hypr_scripts .. "/hud_menu.py &")
 	hl.exec_cmd("hyprpaper &")
+	hl.exec_cmd("bash -c 'command -v cliphist >/dev/null && { wl-paste --type text --watch cliphist store & wl-paste --type image --watch cliphist store & }'")
 	hl.exec_cmd(hypr_scripts .. "/session/restore.sh &")
 	hl.exec_cmd(hypr_scripts .. "/session/daemon.sh &")
 	hl.exec_cmd("batsignal -w 20 -c 10 -d 5")
@@ -254,7 +259,10 @@ hl.bind(mainMod .. " + N", hl.dsp.exec_cmd(waybar))
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo()) -- dwindle
 hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle
 
+hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(clipboard))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd(screenshot))
+hl.bind(mainMod .. " + CTRL + S", hl.dsp.exec_cmd(screenshot_edit))
+hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd(screen_record))
 hl.bind(mainMod .. " + SHIFT + comma", hl.dsp.exec_cmd(previous))
 hl.bind(mainMod .. " + SHIFT + period", hl.dsp.exec_cmd(next_track))
 hl.bind(mainMod .. " + SHIFT + slash", hl.dsp.exec_cmd(pause))
