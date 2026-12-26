@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+./scripts/verify.sh
+
+staged_code="$(git diff --cached --name-only -- arch swe install.sh || true)"
+staged_docs="$(git diff --cached --name-only -- SPEC.md specs || true)"
+if [[ -n "$staged_code" && -z "$staged_docs" ]]; then
+  echo "NOTE: Files under arch/, swe/, or install.sh changed without updating SPEC.md or specs/."
+fi

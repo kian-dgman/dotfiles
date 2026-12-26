@@ -1,4 +1,15 @@
-# Repository Rules
+# Repository Rules & AI Workflow
+
+Read `SPEC.md` before changing desktop architecture, layer ordering, IPC/sockets, or cross-component behavior.
+
+## Spec-First Workflow
+
+1. **Propose before coding:** For any non-trivial feature or multi-component change, write a short delta spec in `specs/NNN-<slug>.md` using `specs/README.md` and get sign-off before editing configs or scripts.
+2. **Implement cleanly:** Keep changes minimal, modular, and scoped to the request.
+3. **Update `SPEC.md`:** Keep `SPEC.md` aligned with the current implemented behavior — do not leave stale sections.
+4. **Verify & apply:**
+   - `./scripts/verify.sh` must pass before finishing (also enforced by `.githooks/pre-commit` and `.githooks/pre-push` when `git config core.hooksPath .githooks` is enabled).
+   - `./scripts/apply.sh` reloads live SwayNC config/CSS (pass `--daemons` to restart background Python daemons).
 
 ## Laptop Look & Feel
 
@@ -12,8 +23,9 @@ Follow the existing monochrome HUD aesthetic established in `arch/swaync/` and `
   - Prefer persistent daemons/sockets/IPC over per-event process spawning.
 - **No overengineering:** Keep configs, scripts, and layouts minimal and functional. Do not add flashy, decorative, or redundant widgets, visual effects, or abstraction layers.
 
-## Code & Comment Style
+## Non-Negotiable Invariants
 
-- **No verbose AI comments:** Keep code and comments pure, terse, and straight to the point.
-- Do not narrate what code does, add filler docstrings, or write decorative section banners.
-- Add comments only for non-obvious constraints, invariants, or ordering requirements (e.g., why `RTLD_GLOBAL` must be loaded before GTK initializes).
+- **Symlink & path hygiene:** Deploy configs via `./install.sh`; never hardcode `/home/<user>` in tracked files.
+- **Generated/local state isolation:** Never commit machine-local generated files (`arch/hypr/monitors.lua`, `arch/hypr/monitors.conf`, `arch/swaync/profile-active.css`).
+- **Layer & autohide coordination:** Keep Waybar (`exclusive: true`), `hud-menu`/`hud-backdrop` (`OVERLAY`, auto-dismissing SwayNC on open), Rofi (left edge), and `swaync-control-center` (`top`, `slide right`, right edge) cleanly coordinated.
+- **Code & commit hygiene:** Conventional commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`), no `Co-authored-by` trailers, and no verbose AI narration comments or decorative section banners. Add comments only for non-obvious constraints, invariants, or ordering requirements (e.g., why `RTLD_GLOBAL` must be loaded before GTK initializes).
