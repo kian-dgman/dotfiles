@@ -197,6 +197,22 @@ placessidebar row:selected image {
   color: #0a0a0a;
 }
 
+rubberband,
+.rubberband,
+.view.rubberband,
+iconview.rubberband,
+treeview.view.rubberband,
+.content-view rubberband,
+.content-view .rubberband,
+treeview.view rubberband,
+iconview rubberband,
+flowbox rubberband {
+  background-color: rgba(255, 255, 255, 0.12);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 0;
+}
+
 switch {
   background-color: #242424;
   border: 1px solid #2e2e2e;
