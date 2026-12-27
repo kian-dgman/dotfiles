@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+popup=0
+if [[ "${1:-}" == "--popup" ]]; then
+    popup=1
+    shift
+fi
+
+if [[ $# -eq 1 ]]; then
+    [[ -d "$1" ]] || { echo "Not a directory: $1" >&2; exit 1; }
+    selected=$(cd "$1" && pwd -P)
+else
+    roots=()
+    for d in "$HOME/sandbox" "$HOME/projects" "$HOME/work" "$HOME/code" "$HOME/repos" "$HOME/dev"; do
+        [[ -d "$d" ]] && roots+=("$d")
+    done
+    (( ${#roots[@]} > 0 )) || roots=("$HOME")
+
+    fzf_opts=(
+        --layout=reverse
+        --prompt="→ "
+        --pointer="▌"
+        --no-scrollbar
+        --info=inline-right
+        --separator="─"
+        --color="fg:#8b949e,bg:#000000,hl:#ff0000,fg+:#ffffff,bg+:#1c1c1c,hl+:#ff5f5f,border:#8b949e,label:#ffffff,pointer:#ff0000,marker:#ff0000,prompt:#ffffff,info:#606060,separator:#30363d"
+    )
+    if (( popup )); then
+        fzf_opts+=(--height=100% --border=none --padding=1,2)
+    else
+        fzf_opts+=(--height=40% --border=rounded --border-label=" sessions " --border-label-pos=2 --padding=0,1)
+    fi
+
+    selected=$(
+        {
+            fd -H --max-depth 4 '^\.git$' "${roots[@]}" 2>/dev/null | sed 's|/\.git/*$||'
+            fd . "${roots[@]}" --min-depth 1 --max-depth 1 --type d 2>/dev/null | sed 's|/$||'
+        } | awk '!seen[$0]++' | sed "s|^$HOME|~|" | fzf "${fzf_opts[@]}" || true
+    )
+    selected="${selected/#\~/$HOME}"
+fi
+
+[[ -n "${selected:-}" ]] || exit 0
+
+name=$(basename "$selected" | tr '.:' '__')
+
+if ! tmux has-session -t "=$name" 2>/dev/null; then
+    tmux new-session -ds "$name" -c "$selected"
+fi
+
+if [[ -z "${TMUX:-}" ]]; then
+    exec tmux attach-session -t "=$name"
+else
+    tmux switch-client -t "=$name"
+fi

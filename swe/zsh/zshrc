@@ -1,8 +1,4 @@
-#
-# ~/.zshrc
-#
-
-# Environment & PATH
+# Environment
 typeset -gU path fpath
 for _dir in \
     "$HOME/.local/bin" \
@@ -20,7 +16,7 @@ fi
 export PAGER='less'
 export LESS='-R -F -X'
 
-# History & Shell Options
+# History & Options
 HISTFILE=~/.zsh_history
 HISTSIZE=100000
 SAVEHIST=100000
@@ -77,7 +73,7 @@ bindkey '^[[1;5D' backward-word
 [[ -n "${terminfo[kend]}"  ]] && bindkey "${terminfo[kend]}"  end-of-line
 [[ -n "${terminfo[kdch1]}" ]] && bindkey "${terminfo[kdch1]}" delete-char
 
-# Prompt & Tmux VCS Sync
+# Prompt
 autoload -Uz vcs_info
 setopt prompt_subst
 unsetopt prompt_sp
@@ -93,12 +89,16 @@ _prompt_vcs=""
 _prompt_ssh=""
 [[ -n "$SSH_CONNECTION" ]] && _prompt_ssh="%F{#484f58}%m%f "
 
+_prompt_refresh_vcs() {
+    vcs_info
+    _prompt_vcs=""
+    [[ -n "$vcs_info_msg_0_" ]] && _prompt_vcs=" $vcs_info_msg_0_"
+}
+
 TRAPUSR1() {
     if [[ -o zle ]]; then
-        vcs_info
+        _prompt_refresh_vcs
         _vcs_last_head="$vcs_info_msg_0_"
-        _prompt_vcs=""
-        [[ -n "$vcs_info_msg_0_" ]] && _prompt_vcs=" $vcs_info_msg_0_"
         zle reset-prompt
     fi
 }
@@ -122,10 +122,7 @@ _vcs_sync_panes() {
 }
 
 _prompt_precmd() {
-    vcs_info
-    _prompt_vcs=""
-    [[ -n "$vcs_info_msg_0_" ]] && _prompt_vcs=" $vcs_info_msg_0_"
-
+    _prompt_refresh_vcs
     _vcs_sync_panes
 }
 
@@ -157,10 +154,13 @@ load-venv() {
         done
 
         if [[ -n "$found" ]]; then
-            [[ "$VIRTUAL_ENV" != "$found" ]] && source "$found/bin/activate"
+            if [[ "$VIRTUAL_ENV" != "$found" ]] || (( ! $+functions[deactivate] )); then
+                [[ -n "$VIRTUAL_ENV" ]] && (( ! $+functions[deactivate] )) && path=("${(@)path:#${VIRTUAL_ENV%/}/bin}")
+                source "$found/bin/activate"
+            fi
             _auto_venv_root="${found:h}"
         elif [[ -n "$VIRTUAL_ENV" && -n "$_auto_venv_root" && "$PWD/" != "$_auto_venv_root/"* ]]; then
-            deactivate
+            (( $+functions[deactivate] )) && deactivate || unset VIRTUAL_ENV VIRTUAL_ENV_PROMPT
             _auto_venv_root=""
         fi
     } always {
@@ -170,22 +170,32 @@ load-venv() {
 add-zsh-hook chpwd load-venv
 load-venv
 
-# Aliases & Tmux Helpers
+# Aliases
 alias ls='ls --color=auto'
 alias grep='grep --color=auto'
-alias dev='tmux new-session -As dev'
+alias dev='~/.config/tmux/tmux-sessionizer'
+
+# Reload
+TRAPUSR2() {
+    if [[ -o zle ]]; then
+        source ~/.zshrc
+        _prompt_refresh_vcs
+        _vcs_last_head="$vcs_info_msg_0_"
+        zle reset-prompt
+    fi
+}
 
 reload-zsh() {
     source ~/.zshrc
     [[ -n "$TMUX" ]] && (( $+commands[tmux] )) || return 0
-    local pane_id cmd
-    while IFS=$'\t' read -r pane_id cmd; do
-        [[ "$cmd" == "zsh" && "$pane_id" != "$TMUX_PANE" ]] || continue
-        tmux send-keys -t "$pane_id" " source ~/.zshrc" C-m
-    done < <(tmux list-panes -a -F $'#{pane_id}\t#{pane_current_command}' 2>/dev/null)
+    local pid cmd
+    while IFS=$'\t' read -r pid cmd; do
+        [[ "$cmd" == "zsh" && "$pid" != "$$" ]] || continue
+        kill -USR2 "$pid" 2>/dev/null
+    done < <(tmux list-panes -a -F $'#{pane_pid}\t#{pane_current_command}' 2>/dev/null)
 }
 
-# FZF & Plugins
+# FZF
 if (( $+commands[fd] )); then
     export FZF_DEFAULT_COMMAND='fd --type f --hidden --follow --exclude .git'
     export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
@@ -194,6 +204,7 @@ fi
 export FZF_DEFAULT_OPTS='--color=fg:#8b949e,bg:#0a0a0a,hl:#ffffff,fg+:#ffffff,bg+:#222222,hl+:#ffffff,border:#30363d,pointer:#ffffff,marker:#ffffff,prompt:#ffffff,info:#484f58 --border=sharp --height=40% --layout=reverse'
 (( $+commands[fzf] )) && source <(fzf --zsh)
 
+# Plugins
 if [[ -f ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
     source ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh
     ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE="fg=#30363d"
