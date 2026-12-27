@@ -10,6 +10,15 @@ if [[ ${#py_files[@]} -gt 0 ]]; then
   python3 -m py_compile "${py_files[@]}"
 fi
 
+if [[ -f arch/waybar/workspaces.c ]] && command -v gcc >/dev/null 2>&1 && pkg-config --exists gtk+-3.0; then
+  echo "==> Checking Waybar CFFI module"
+  # shellcheck disable=SC2046
+  gcc -O2 -shared -fPIC -Wall -Wextra -Werror \
+    arch/waybar/workspaces.c -o /tmp/waybar-workspaces-verify.so \
+    $(pkg-config --cflags --libs gtk+-3.0) -lpthread
+  rm -f /tmp/waybar-workspaces-verify.so
+fi
+
 echo "==> Checking shell scripts"
 mapfile -t sh_files < <(
   find arch/hypr/scripts scripts .githooks -type f \( -name '*.sh' -o -path '.githooks/*' \) | sort

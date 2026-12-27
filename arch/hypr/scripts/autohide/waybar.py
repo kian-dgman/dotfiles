@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Spawn Waybar on top-edge hover and close it when the cursor leaves."""
 
+import os
 import subprocess
 import time
 
@@ -107,7 +108,12 @@ class WaybarAutohide:
                     self.armed = False
                     self.edge_enter_time = None
                 else:
-                    self.proc = subprocess.Popen(["waybar"], env=wayland_env(), start_new_session=True)
+                    self.proc = subprocess.Popen(
+                        ["waybar"],
+                        cwd=os.path.expanduser("~"),
+                        env=wayland_env(),
+                        start_new_session=True,
+                    )
                     self.opened_by_hover = True
                     self.open_time = now
                     self.armed = False

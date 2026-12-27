@@ -57,7 +57,17 @@ install_service() {
     hypr)   link_item "$DOTFILES_DIR/arch/hypr" "$HOME/.config/hypr" ;;
     rofi)   link_item "$DOTFILES_DIR/arch/rofi" "$HOME/.config/rofi" ;;
     swaync) link_item "$DOTFILES_DIR/arch/swaync" "$HOME/.config/swaync" ;;
-    waybar) link_item "$DOTFILES_DIR/arch/waybar" "$HOME/.config/waybar" ;;
+    waybar)
+      if [[ -f "$DOTFILES_DIR/arch/waybar/workspaces.c" ]] && command -v gcc >/dev/null 2>&1; then
+        # shellcheck disable=SC2046
+        gcc -O2 -shared -fPIC -Wall -Wextra \
+          "$DOTFILES_DIR/arch/waybar/workspaces.c" \
+          -o "$DOTFILES_DIR/arch/waybar/workspaces.so" \
+          $(pkg-config --cflags --libs gtk+-3.0) -lpthread
+        echo "[bld] $DOTFILES_DIR/arch/waybar/workspaces.so"
+      fi
+      link_item "$DOTFILES_DIR/arch/waybar" "$HOME/.config/waybar"
+      ;;
     gtk)
       link_item "$DOTFILES_DIR/arch/gtk-3.0/settings.ini" "$HOME/.config/gtk-3.0/settings.ini"
       link_item "$DOTFILES_DIR/arch/gtk-3.0/gtk.css" "$HOME/.config/gtk-3.0/gtk.css"

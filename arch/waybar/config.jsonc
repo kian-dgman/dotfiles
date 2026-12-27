@@ -10,7 +10,7 @@
     "spacing": 4, // Gaps between modules (4px)
     // Choose the order of the modules
     "modules-left": [
-        "hyprland/workspaces"
+        "cffi/workspaces"
     ],
     "modules-center": [
         "clock"
@@ -24,13 +24,8 @@
         "custom/power"
     ],
     // Modules configuration
-    "hyprland/workspaces": {
-        "format": "{id}",
-        "persistent-workspaces": {
-            "*": [1, 2, 3]
-        },
-        "on-scroll-up": "hyprctl dispatch \"hl.dsp.focus({ workspace = 'e-1' })\"",
-        "on-scroll-down": "hyprctl dispatch \"hl.dsp.focus({ workspace = 'e+1' })\""
+    "cffi/workspaces": {
+        "module_path": ".config/waybar/workspaces.so"
     },
     "mpris": {
         "format": "{player_icon} {artist} - {title}",
