@@ -13,7 +13,11 @@ if [[ $# -eq 1 ]]; then
 else
     candidates=""
     if command -v zoxide >/dev/null 2>&1; then
-        candidates=$(zoxide query -l 2>/dev/null | grep -Ev '/\.|(^|/)node_modules(/|$)' || true)
+        candidates=$(
+            zoxide query -l 2>/dev/null |
+                grep -Ev '/\.|(^|/)node_modules(/|$)' |
+                while IFS= read -r d; do [[ -d "$d" ]] && printf '%s\n' "$d"; done || true
+        )
     fi
 
     if [[ -z "$candidates" ]]; then
@@ -25,7 +29,7 @@ else
                     if [[ "$rel" != */* || -e "$d/.git" ]]; then
                         printf '%s\n' "$d"
                     fi
-                done
+                done || true
         )
     fi
 
@@ -45,15 +49,51 @@ else
     fi
 
     if [[ -n "$candidates" ]]; then
-        selected=$(printf '%s\n' "$candidates" | sed "s|^$HOME|~|" | fzf "${fzf_opts[@]}" || true)
+        selected=$(printf '%s\n' "$candidates" | sed "s|^$HOME/|~/|; s|^$HOME$|~|" | fzf "${fzf_opts[@]}" || true)
         selected="${selected/#\~/$HOME}"
     fi
 fi
 
-[[ -n "${selected:-}" ]] || exit 0
+[[ -n "${selected:-}" && -d "$selected" ]] || exit 0
 command -v zoxide >/dev/null 2>&1 && zoxide add "$selected" 2>/dev/null || true
 
-name=$(basename "$selected" | tr '.:' '__')
+name=$(basename "$selected" | tr '.:/' '___')
+
+if [[ -n "${TMUX:-}" ]] && ! tmux display-message -p '#{client_name}' >/dev/null 2>&1; then
+    unset TMUX
+fi
+
+wait_for_restore() {
+    local i=0
+    while (( i < 200 )) && [[ "$(tmux show-option -gqv @resurrect_restoring 2>/dev/null || true)" == "1" ]]; do
+        sleep 0.05
+        ((i += 1))
+    done
+}
+
+if ! tmux list-sessions >/dev/null 2>&1; then
+    boot="__sessionizer_boot_$$"
+    tmux new-session -d -s "$boot" -c "$selected"
+    if [[ "$(tmux show-option -gqv @continuum-restore 2>/dev/null || true)" == "on" ]] &&
+        { [[ -s "${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect/last" ]] || [[ -s "$HOME/.tmux/resurrect/last" ]]; }; then
+        i=0
+        while (( i < 20 )) && tmux has-session -t "=$boot" 2>/dev/null &&
+            [[ "$(tmux show-option -gqv @resurrect_restoring 2>/dev/null || true)" != "1" ]]; do
+            sleep 0.05
+            ((i += 1))
+        done
+        wait_for_restore
+    fi
+    if tmux has-session -t "=$boot" 2>/dev/null; then
+        if tmux has-session -t "=$name" 2>/dev/null; then
+            tmux kill-session -t "=$boot" 2>/dev/null || true
+        else
+            tmux rename-session -t "=$boot" -- "$name"
+        fi
+    fi
+else
+    wait_for_restore
+fi
 
 if ! tmux has-session -t "=$name" 2>/dev/null; then
     tmux new-session -ds "$name" -c "$selected"
