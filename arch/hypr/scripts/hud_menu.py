@@ -15,6 +15,7 @@ LOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.lock"
 SOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.sock"
 VALID_VIEWS = ("power", "wifi", "bluetooth", "audio", "battery")
 EXIT_HIDE_DELAY_MS = 180
+CHARGE_STATE_PATH = "/var/lib/ideapad-charge-mode"
 
 POWER_PROFILES = [
     ("performance", "󰓅", "Performance"),
@@ -576,16 +577,29 @@ def query_battery(include_profile=True):
     return info, active_profile
 
 
+def _save_charge_mode(mode):
+    if mode not in CHARGE_TYPE_META:
+        return
+    try:
+        with open(CHARGE_STATE_PATH, "w") as f:
+            f.write(f"{mode}\n")
+    except OSError:
+        pass
+
+
 def set_charge_type(path, mode):
     try:
         with open(path, "w") as f:
             f.write(mode)
+        _save_charge_mode(mode)
         return 0, ""
     except PermissionError:
         rc, _out, err = run_cmd(
             ["pkexec", "sh", "-c", 'printf %s "$1" > "$2"', "_", mode, path],
             timeout=30,
         )
+        if rc == 0:
+            _save_charge_mode(mode)
         return rc, err
     except OSError as exc:
         return 1, str(exc)

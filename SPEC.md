@@ -64,7 +64,7 @@ All three autohide controllers under `arch/hypr/scripts/autohide/` share `common
 - **`rofi.py`:** Left edge (`rel_x <= 3`).
 - **`swaync.py`:** Right edge (`rel_x >= mon["w"] - 5`, `rel_y > 35`) using a persistent `Gio.DBusProxy` (`DO_NOT_AUTO_START`) to `org.erikreider.swaync.cc`. Automatically closes SwayNC when `hud-menu` or `rofi` opens or when the cursor hits the top bar trigger strip (`rel_y <= 3`), and syncs `profile-active.css` when `org.freedesktop.UPower.PowerProfiles` `ActiveProfile` changes.
 - **Persistent GTK4 Daemons:** `layer_common.py` sets `GSK_RENDERER=cairo` and loads `libgtk4-layer-shell.so.0` with `RTLD_GLOBAL` prior to GTK initialization, serving Unix domain JSON sockets (`/tmp/hypr-hud-menu-$UID.sock`, `/tmp/hypr-hw-osd-$UID.sock`).
-  - `hud_menu.py`: Dismisses SwayNC on `show_menu()` via async D-Bus `SetVisibility(False)`. Includes `power`, `wifi`, `bluetooth`, `audio` (`pactl` `@DEFAULT_SINK@`/`@DEFAULT_SOURCE@`), and `battery` (with `EINVAL` fallback for Lenovo dual-bit `charge_types`).
+  - `hud_menu.py`: Dismisses SwayNC on `show_menu()` via async D-Bus `SetVisibility(False)`. Includes `power`, `wifi`, `bluetooth`, `audio` (`pactl` `@DEFAULT_SINK@`/`@DEFAULT_SOURCE@`), and `battery` (with `EINVAL` fallback for Lenovo dual-bit `charge_types`, plus best-effort persistence to `/var/lib/ideapad-charge-mode`).
   - `osd_notify.py` + `osd_send.sh`: Volume, mic-mute, and brightness OSDs; `osd_send.sh` auto-starts `osd_notify.py` if the socket isn't bound yet.
 
 ---

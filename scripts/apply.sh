@@ -30,15 +30,19 @@ fi
 
 if [[ "$RESTART_DAEMONS" -eq 1 ]] && command -v hyprctl >/dev/null 2>&1; then
   echo "==> Restarting HUD and autohide daemons"
-  pkill -f '/.config/hypr/scripts/hud_menu.py --daemon' || true
-  pkill -f '/.config/hypr/scripts/autohide/waybar.py' || true
-  pkill -f '/.config/hypr/scripts/autohide/rofi.py' || true
-  pkill -f '/.config/hypr/scripts/autohide/swaync.py' || true
+  pkill -f '/.config/hypr/scripts/hud_menu\.py( --daemon)?$' || true
+  for script in autohide/waybar.py autohide/rofi.py autohide/swaync.py; do
+    pkill -f "/.config/hypr/scripts/$script" || true
+  done
   sleep 0.2
-  hyprctl dispatch exec "python3 $HOME/.config/hypr/scripts/hud_menu.py --daemon" >/dev/null
-  hyprctl dispatch exec "python3 $HOME/.config/hypr/scripts/autohide/waybar.py" >/dev/null
-  hyprctl dispatch exec "python3 $HOME/.config/hypr/scripts/autohide/rofi.py" >/dev/null
-  hyprctl dispatch exec "python3 $HOME/.config/hypr/scripts/autohide/swaync.py" >/dev/null
+  for cmd in \
+    "python3 $HOME/.config/hypr/scripts/hud_menu.py --daemon" \
+    "python3 $HOME/.config/hypr/scripts/autohide/waybar.py" \
+    "python3 $HOME/.config/hypr/scripts/autohide/rofi.py" \
+    "python3 $HOME/.config/hypr/scripts/autohide/swaync.py"
+  do
+    hyprctl eval "hl.exec_cmd(\"$cmd\")" >/dev/null
+  done
 fi
 
 echo "==> Apply complete"
