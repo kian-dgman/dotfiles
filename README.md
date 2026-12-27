@@ -32,10 +32,10 @@ Existing target files/directories are backed up with a `.bak.<timestamp>` suffix
 ## Dependencies
 
 ### `swe`
-* **Core:** `neovim` (`>= 0.11.2`), `tmux`, `zsh`, `git`, `fd`, `ripgrep`, `JetBrainsMono Nerd Font`
+* **Core:** `neovim` (`>= 0.11.2`), `tmux`, `zsh`, `git`, `fd`, `fzf`, `ripgrep`, `JetBrainsMono Nerd Font`
 * **Zsh plugins:** clone [`zsh-autosuggestions`](https://github.com/zsh-users/zsh-autosuggestions) and [`zsh-syntax-highlighting`](https://github.com/zsh-users/zsh-syntax-highlighting) into `~/.zsh/`
 * **Tmux plugins:** clone [`tpm`](https://github.com/tmux-plugins/tpm) into `~/.tmux/plugins/tpm`, then press `<prefix>I` inside tmux
-* **Optional:** `kitty`, `kanata`
+* **Optional:** `kitty`, `kanata`, `zoxide` (frecency source for `tmux-sessionizer` & `zsh`; falls back to `fd` if missing/empty)
 
 ### `arch`
 * **Hyprland stack:** `hyprland >= 0.57` (for native Lua config `hyprland.lua`), `hypridle`, `hyprlock`, `hyprpaper`, `hyprpolkitagent`, `waybar`, `rofi`, `swaync`, `nwg-displays`

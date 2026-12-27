@@ -85,7 +85,14 @@ All three autohide controllers under `arch/hypr/scripts/autohide/` share `common
 
 ---
 
-## 7. Verification & Apply
+## 7. Portable CLI Environment (`swe/`)
+
+- **Zsh (`swe/zsh/zshrc`):** Initializes `fzf` and `zoxide` (`eval "$(zoxide init zsh)"`, keeping `cd` unchanged and excluding `$HOME`, hidden directories `*/.*`, and `node_modules` via `_ZO_EXCLUDE_DIRS`), with `dev` aliased to `~/.config/tmux/tmux-sessionizer` and `reload-zsh` broadcasting `SIGUSR2` across tmux zsh panes.
+- **Tmux sessionizer (`swe/tmux/tmux-sessionizer`):** Bound to `prefix + f` (`display-popup` in `swe/tmux/tmux.conf`) and `dev`; queries `zoxide query -l` (filtering out hidden path components and `node_modules`), falls back to a non-hidden `$HOME` `fd` scan (depth-1 directories plus git repos up to depth 4, excluding `node_modules`) when `zoxide` is missing or empty, records selections via `zoxide add`, and creates/attaches or switches tmux sessions.
+
+---
+
+## 8. Verification & Apply
 
 - `./scripts/verify.sh` checks Python compilation, Bash syntax, Lua compilation, JSON/JSONC validity, GTK4 CSS parsing, tracked path hygiene, and `install.sh --help`.
 - `./scripts/apply.sh` runs `./scripts/verify.sh` and reloads SwayNC config/CSS (and optionally restarts background daemons with `--daemons`).

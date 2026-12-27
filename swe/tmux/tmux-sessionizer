@@ -11,11 +11,23 @@ if [[ $# -eq 1 ]]; then
     [[ -d "$1" ]] || { echo "Not a directory: $1" >&2; exit 1; }
     selected=$(cd "$1" && pwd -P)
 else
-    roots=()
-    for d in "$HOME/sandbox" "$HOME/projects" "$HOME/work" "$HOME/code" "$HOME/repos" "$HOME/dev"; do
-        [[ -d "$d" ]] && roots+=("$d")
-    done
-    (( ${#roots[@]} > 0 )) || roots=("$HOME")
+    candidates=""
+    if command -v zoxide >/dev/null 2>&1; then
+        candidates=$(zoxide query -l 2>/dev/null | grep -Ev '/\.|(^|/)node_modules(/|$)' || true)
+    fi
+
+    if [[ -z "$candidates" ]]; then
+        candidates=$(
+            fd . "$HOME" --min-depth 1 --max-depth 4 --type d --exclude node_modules 2>/dev/null |
+                while IFS= read -r d; do
+                    d="${d%/}"
+                    rel="${d#"$HOME"/}"
+                    if [[ "$rel" != */* || -e "$d/.git" ]]; then
+                        printf '%s\n' "$d"
+                    fi
+                done
+        )
+    fi
 
     fzf_opts=(
         --layout=reverse
@@ -32,16 +44,14 @@ else
         fzf_opts+=(--height=40% --border=rounded --border-label=" sessions " --border-label-pos=2 --padding=0,1)
     fi
 
-    selected=$(
-        {
-            fd -H --max-depth 4 '^\.git$' "${roots[@]}" 2>/dev/null | sed 's|/\.git/*$||'
-            fd . "${roots[@]}" --min-depth 1 --max-depth 1 --type d 2>/dev/null | sed 's|/$||'
-        } | awk '!seen[$0]++' | sed "s|^$HOME|~|" | fzf "${fzf_opts[@]}" || true
-    )
-    selected="${selected/#\~/$HOME}"
+    if [[ -n "$candidates" ]]; then
+        selected=$(printf '%s\n' "$candidates" | sed "s|^$HOME|~|" | fzf "${fzf_opts[@]}" || true)
+        selected="${selected/#\~/$HOME}"
+    fi
 fi
 
 [[ -n "${selected:-}" ]] || exit 0
+command -v zoxide >/dev/null 2>&1 && zoxide add "$selected" 2>/dev/null || true
 
 name=$(basename "$selected" | tr '.:' '__')
 

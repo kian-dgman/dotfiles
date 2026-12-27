@@ -203,6 +203,10 @@ if (( $+commands[fd] )); then
 fi
 export FZF_DEFAULT_OPTS='--color=fg:#8b949e,bg:#0a0a0a,hl:#ffffff,fg+:#ffffff,bg+:#222222,hl+:#ffffff,border:#30363d,pointer:#ffffff,marker:#ffffff,prompt:#ffffff,info:#484f58 --border=sharp --height=40% --layout=reverse'
 (( $+commands[fzf] )) && source <(fzf --zsh)
+if (( $+commands[zoxide] )); then
+    export _ZO_EXCLUDE_DIRS="$HOME:*/.*:*/.*/*:*/node_modules:*/node_modules/*"
+    eval "$(zoxide init zsh)"
+fi
 
 # Plugins
 if [[ -f ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh ]]; then
