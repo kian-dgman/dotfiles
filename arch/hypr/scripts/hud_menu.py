@@ -30,7 +30,7 @@ CHARGE_TYPE_META = {
 
 POWER_ACTIONS = [
     ("l", "", "Lock", ["hyprlock"]),
-    ("s", "󰤄", "Suspend", ["systemctl", "suspend"]),
+    ("s", "󰤄", "Suspend", ["systemctl", "suspend-then-hibernate"]),
     ("h", "󰋊", "Hibernate", ["systemctl", "hibernate"]),
     ("r", "󰜉", "Reboot", ["systemctl", "reboot"]),
     ("p", "⏻", "Shutdown", ["systemctl", "poweroff"]),
@@ -340,10 +340,10 @@ def query_wifi(rescan=False):
     _, saved_out, _ = run_cmd(["nmcli", "-t", "-f", "NAME", "connection", "show"], timeout=3)
     saved = {line.strip() for line in saved_out.splitlines() if line.strip()}
 
-    _, list_out, _ = run_cmd(
-        ["nmcli", "-t", "-f", "ACTIVE,SSID,SECURITY,SIGNAL", "device", "wifi", "list"],
-        timeout=6,
-    )
+    list_cmd = ["nmcli", "-t", "-f", "ACTIVE,SSID,SECURITY,SIGNAL", "device", "wifi", "list"]
+    if not rescan:
+        list_cmd.extend(["--rescan", "no"])
+    _, list_out, _ = run_cmd(list_cmd, timeout=6)
     by_ssid = {}
     for line in list_out.splitlines():
         parts = [p.replace("\\:", ":") for p in re.split(r"(?<!\\):", line)]
@@ -497,7 +497,7 @@ def _format_duration(hours):
     return f"{h}h {m:02d}m" if h else f"{m}m"
 
 
-def query_battery():
+def query_battery(include_profile=True):
     bat_dir = None
     try:
         for name in sorted(os.listdir("/sys/class/power_supply")):
@@ -569,8 +569,10 @@ def query_battery():
                         clean = tok
                     info["charge_types"].append(clean)
 
-    rc, prof_out, _ = run_cmd(["powerprofilesctl", "get"], timeout=3)
-    active_profile = prof_out.strip() if rc == 0 else ""
+    active_profile = ""
+    if include_profile:
+        rc, prof_out, _ = run_cmd(["powerprofilesctl", "get"], timeout=3)
+        active_profile = prof_out.strip() if rc == 0 else ""
     return info, active_profile
 
 
@@ -1224,7 +1226,7 @@ class HudMenu:
         self._run_async(work, lambda res: self._render_audio(res[2], res[1], res[0]))
 
     def _render_battery(self, state, status_msg="", is_error=False):
-        if self.active_view != "battery":
+        if not self.visible or self.active_view != "battery":
             return
         self._clear_card()
         self.card.add_css_class("wide")
@@ -1296,7 +1298,8 @@ class HudMenu:
         self._append_status(status_msg, is_error=is_error)
 
     def _open_battery(self):
-        self._render_battery(query_battery())
+        self._render_battery(query_battery(include_profile=False))
+        self._run_async(query_battery, self._render_battery)
 
     def _set_power_profile(self, profile):
         def work():

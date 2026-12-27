@@ -33,6 +33,8 @@ local browser = "firefox"
 local menu = "bash -c 'pkill -INT -x rofi || rofi -show drun &'"
 local waybar = "bash -c 'pkill waybar || waybar &'"
 local swaync = "swaync-client -t -sw"
+local powerMenu = os.getenv("HOME") .. "/.config/hypr/scripts/hud_menu.py --show power"
+local lockScreen = "loginctl lock-session"
 local actions = os.getenv("HOME") .. "/.config/hypr/scripts/swaync_actions.sh"
 local screenshot = actions .. " screenshot"
 local screenshot_edit = actions .. " screenshot-edit"
@@ -257,6 +259,8 @@ hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(swaync))
 hl.bind(mainMod .. " + N", hl.dsp.exec_cmd(waybar))
 hl.bind(mainMod .. " + P", hl.dsp.window.pseudo()) -- dwindle
 hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle
+hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd(powerMenu))
+hl.bind(mainMod .. " + CTRL + L", hl.dsp.exec_cmd(lockScreen))
 
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(clipboard))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd(screenshot))

@@ -7,7 +7,9 @@ import subprocess
 import sys
 import threading
 
-# Must load with RTLD_GLOBAL before Gtk initializes libwayland-client.
+# Must set Cairo before Gtk initializes to avoid waking the dGPU on 2D overlays,
+# and load libgtk4-layer-shell with RTLD_GLOBAL before libwayland-client.
+os.environ.setdefault("GSK_RENDERER", "cairo")
 ctypes.CDLL("/usr/lib/libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
 
 import cairo  # noqa: E402

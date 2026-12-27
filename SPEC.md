@@ -63,7 +63,7 @@ All three autohide controllers under `arch/hypr/scripts/autohide/` share `common
 - **`waybar.py`:** Top edge (`rel_y <= 5`, `DWELL_CANCEL_Y = 12`, `EXIT_DWELL = 0.18`s), spawns/terminates `waybar` on hover with boot-cursor arming (`armed`), `0.2`s open grace, `0.3`s close cooldown, `Super+N` ownership separation, and holds open while `hud-menu` is visible.
 - **`rofi.py`:** Left edge (`rel_x <= 3`).
 - **`swaync.py`:** Right edge (`rel_x >= mon["w"] - 5`, `rel_y > 35`) using a persistent `Gio.DBusProxy` (`DO_NOT_AUTO_START`) to `org.erikreider.swaync.cc`. Automatically closes SwayNC when `hud-menu` or `rofi` opens or when the cursor hits the top bar trigger strip (`rel_y <= 3`), and syncs `profile-active.css` when `org.freedesktop.UPower.PowerProfiles` `ActiveProfile` changes.
-- **Persistent GTK4 Daemons:** `layer_common.py` loads `libgtk4-layer-shell.so.0` with `RTLD_GLOBAL` prior to GTK initialization and serves Unix domain JSON sockets (`/tmp/hypr-hud-menu-$UID.sock`, `/tmp/hypr-hw-osd-$UID.sock`).
+- **Persistent GTK4 Daemons:** `layer_common.py` sets `GSK_RENDERER=cairo` and loads `libgtk4-layer-shell.so.0` with `RTLD_GLOBAL` prior to GTK initialization, serving Unix domain JSON sockets (`/tmp/hypr-hud-menu-$UID.sock`, `/tmp/hypr-hw-osd-$UID.sock`).
   - `hud_menu.py`: Dismisses SwayNC on `show_menu()` via async D-Bus `SetVisibility(False)`. Includes `power`, `wifi`, `bluetooth`, `audio` (`pactl` `@DEFAULT_SINK@`/`@DEFAULT_SOURCE@`), and `battery` (with `EINVAL` fallback for Lenovo dual-bit `charge_types`).
   - `osd_notify.py` + `osd_send.sh`: Volume, mic-mute, and brightness OSDs; `osd_send.sh` auto-starts `osd_notify.py` if the socket isn't bound yet.
 
@@ -79,7 +79,7 @@ All three autohide controllers under `arch/hypr/scripts/autohide/` share `common
 
 ## 6. Keybindings & Media/Capture Contracts
 
-- **Core desktop:** `Super+Return` (`kitty`), `Super+Q` (close), `Super+E` (`thunar`), `Super+B` (`firefox`), `Super+D` (`rofi`), `Super+M` (`swaync-client -t -sw`), `Super+N` (Waybar toggle), `Super+H/L` (workspace prev/next), `Super+1..0` / `Super+Shift+1..0` (workspaces), `Super+S` / `Super+Alt+S` (special workspace `magic`).
+- **Core desktop:** `Super+Return` (`kitty`), `Super+Q` (close), `Super+E` (`thunar`), `Super+B` (`firefox`), `Super+D` (`rofi`), `Super+M` (`swaync-client -t -sw`), `Super+N` (Waybar toggle), `Super+Escape` (`hud_menu.py --show power`), `Super+Ctrl+L` (`loginctl lock-session`), `Super+H/L` (workspace prev/next), `Super+1..0` / `Super+Shift+1..0` (workspaces), `Super+S` / `Super+Alt+S` (special workspace `magic`).
 - **Capture & clipboard:** `Super+C` (`cliphist` + `rofi`), `Super+Shift+S` (area screenshot -> `~/Pictures/Screenshots` + clipboard), `Super+Ctrl+S` (screenshot + `satty` annotation), `Super+Shift+R` (`wf-recorder` toggle -> `~/Videos/Recordings`).
 - **Hardware keys:** `XF86Audio*` (`volume_notify.sh` via `wpctl`), `XF86MonBrightness*` (`brightness_notify.sh`), `XF86Audio{Next,Pause,Play,Prev}` (`playerctl`).
 

@@ -76,10 +76,10 @@ class WaybarAutohide:
         if self.armed is None:
             self.armed = rel_y > TOP_THRESHOLD
 
-        running = is_process_running("waybar", self.proc)
+        if self.proc is not None and self.proc.poll() is not None:
+            self.proc = None
+        running = self.proc is not None or is_layer_open("waybar")
         if not running:
-            if self.proc is not None and self.proc.poll() is not None:
-                self.proc = None
             if self.opened_by_hover or (self.was_running and rel_y <= TOP_THRESHOLD):
                 self.armed = False
                 self.last_close = now
@@ -90,20 +90,28 @@ class WaybarAutohide:
                 self.armed = True
 
             self.exit_enter_time = None
-            if is_fullscreen() or not self.armed or (now - self.last_close <= CLOSE_COOLDOWN):
+            if not self.armed or (now - self.last_close <= CLOSE_COOLDOWN):
                 self.edge_enter_time = None
             elif rel_y <= TOP_THRESHOLD:
-                if self.edge_enter_time is None:
+                if is_fullscreen():
+                    self.edge_enter_time = None
+                elif self.edge_enter_time is None:
                     self.edge_enter_time = now
             elif rel_y > DWELL_CANCEL_Y:
                 self.edge_enter_time = None
+            elif self.edge_enter_time is not None and is_fullscreen():
+                self.edge_enter_time = None
 
             if self.edge_enter_time is not None and now - self.edge_enter_time >= DWELL_TIME:
-                self.proc = subprocess.Popen(["waybar"], env=wayland_env(), start_new_session=True)
-                self.opened_by_hover = True
-                self.open_time = now
-                self.armed = False
-                self.edge_enter_time = None
+                if is_process_running("waybar"):
+                    self.armed = False
+                    self.edge_enter_time = None
+                else:
+                    self.proc = subprocess.Popen(["waybar"], env=wayland_env(), start_new_session=True)
+                    self.opened_by_hover = True
+                    self.open_time = now
+                    self.armed = False
+                    self.edge_enter_time = None
         elif self.opened_by_hover:
             self.edge_enter_time = None
             hud_open = is_layer_open("hud-menu")

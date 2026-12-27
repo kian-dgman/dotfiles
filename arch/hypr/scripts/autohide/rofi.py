@@ -9,6 +9,7 @@ from common import (
     get_cursor_pos,
     get_monitor_bounds,
     is_fullscreen,
+    is_layer_open,
     is_process_running,
     wayland_env,
 )
@@ -45,7 +46,9 @@ def main():
         rel_x = cx - mon["x"]
         rel_y = cy - mon["y"]
 
-        rofi_running = is_process_running("rofi", rofi_proc)
+        if rofi_proc is not None and rofi_proc.poll() is not None:
+            rofi_proc = None
+        rofi_running = rofi_proc is not None or is_layer_open("rofi")
         if not rofi_running:
             if rofi_opened_by_hover:
                 rofi_opened_by_hover = False
@@ -62,11 +65,15 @@ def main():
                 if edge_enter_time is None:
                     edge_enter_time = now
                 elif now - edge_enter_time >= DWELL_TIME:
-                    rofi_proc = subprocess.Popen(["rofi", "-show", "drun"], env=wayland_env())
-                    rofi_opened_by_hover = True
-                    rofi_open_time = now
-                    rofi_armed = False
-                    edge_enter_time = None
+                    if is_process_running("rofi"):
+                        rofi_armed = False
+                        edge_enter_time = None
+                    else:
+                        rofi_proc = subprocess.Popen(["rofi", "-show", "drun"], env=wayland_env())
+                        rofi_opened_by_hover = True
+                        rofi_open_time = now
+                        rofi_armed = False
+                        edge_enter_time = None
             else:
                 edge_enter_time = None
         elif rofi_running and rofi_opened_by_hover:
