@@ -847,6 +847,9 @@ class HudMenu:
         self.chat_response_stream = None
         self.chat_entry = None
         self.chat_scroll = None
+        self.chat_follow_bottom = True
+        self._chat_saved_scroll = None
+        self._chat_programmatic_scroll = False
         self.chat_active_label = None
         self.chat_active_role_label = None
         self.views = {
@@ -1751,27 +1754,66 @@ class HudMenu:
             )[1]
         )
 
-    def _is_chat_near_bottom(self):
-        if self.chat_scroll is None:
-            return True
-        vadj = self.chat_scroll.get_vadjustment()
+    def _attach_chat_scroll(self, scroll):
+        vadj = scroll.get_vadjustment()
         if vadj is None:
-            return True
-        return (vadj.get_value() + vadj.get_page_size()) >= (vadj.get_upper() - 24)
+            return
+
+        def on_bounds_changed(*_args):
+            if self.chat_scroll is scroll:
+                self._sync_chat_scroll()
+
+        def on_value_changed(*_args):
+            if self.chat_scroll is not scroll or self._chat_programmatic_scroll:
+                return
+            upper = vadj.get_upper()
+            page = vadj.get_page_size()
+            if upper <= page or page <= 0:
+                return
+            self.chat_follow_bottom = (vadj.get_value() + page) >= (upper - 24)
+            self._chat_saved_scroll = None if self.chat_follow_bottom else vadj.get_value()
+
+        # Re-sync after GTK4 finishes measuring wrapped text and updates adjustment bounds.
+        vadj.connect("notify::upper", on_bounds_changed)
+        vadj.connect("notify::page-size", on_bounds_changed)
+        vadj.connect("value-changed", on_value_changed)
+
+    def _sync_chat_scroll(self):
+        scroll = self.chat_scroll
+        if scroll is None or not self.visible or self.active_view != "chat":
+            return
+        vadj = scroll.get_vadjustment()
+        if vadj is None:
+            return
+        upper = vadj.get_upper()
+        page = vadj.get_page_size()
+        if page <= 0 or upper <= page:
+            return
+        max_val = max(0.0, upper - page)
+        if self.chat_follow_bottom:
+            target = max_val
+        elif self._chat_saved_scroll is not None:
+            target = min(self._chat_saved_scroll, max_val)
+        else:
+            return
+        if abs(vadj.get_value() - target) < 0.5:
+            return
+        self._chat_programmatic_scroll = True
+        try:
+            vadj.set_value(target)
+        finally:
+            self._chat_programmatic_scroll = False
 
     def _scroll_chat_to_bottom(self):
         scroll = self.chat_scroll
         if scroll is None:
             return
-
-        def do_scroll():
-            if self.visible and self.active_view == "chat" and self.chat_scroll is scroll:
-                vadj = scroll.get_vadjustment()
-                if vadj is not None:
-                    vadj.set_value(max(0.0, vadj.get_upper() - vadj.get_page_size()))
-            return GLib.SOURCE_REMOVE
-
-        GLib.idle_add(do_scroll)
+        GLib.idle_add(
+            lambda s=scroll: (
+                self._sync_chat_scroll() if (self.visible and self.active_view == "chat" and self.chat_scroll is s) else None,
+                GLib.SOURCE_REMOVE,
+            )[1]
+        )
 
     def _open_chat(self):
         self._render_chat(scroll_bottom=True)
@@ -1822,7 +1864,9 @@ class HudMenu:
     def _clear_chat(self):
         self._cancel_chat_stream(preserve_partial=False, rerender=False)
         self.chat_messages.clear()
-        self._render_chat()
+        self.chat_follow_bottom = True
+        self._chat_saved_scroll = None
+        self._render_chat(scroll_bottom=True)
         self._focus_chat_entry()
 
     def _cancel_chat_stream(self, preserve_partial=True, rerender=True):
@@ -1934,11 +1978,10 @@ class HudMenu:
                 and self.active_view == "chat"
                 and self.chat_active_label is not None
             ):
-                near = self._is_chat_near_bottom()
                 self.chat_active_label.set_text(text_val)
                 if self.chat_active_role_label is not None and text_val:
                     self.chat_active_role_label.set_text(model or "OLLAMA")
-                if near:
+                if self.chat_follow_bottom:
                     self._scroll_chat_to_bottom()
             return GLib.SOURCE_REMOVE
 
@@ -1989,8 +2032,7 @@ class HudMenu:
                 if assistant_idx < len(self.chat_messages):
                     self.chat_messages[assistant_idx]["content"] = final_text
                 if self.visible and self.active_view == "chat":
-                    near = self._is_chat_near_bottom()
-                    self._render_chat(scroll_bottom=near)
+                    self._render_chat(scroll_bottom=self.chat_follow_bottom)
                     self._focus_chat_entry()
                 return GLib.SOURCE_REMOVE
 
@@ -2036,7 +2078,13 @@ class HudMenu:
             return
 
         draft = self.chat_entry.get_text() if self.chat_entry is not None else ""
-        was_near = scroll_bottom or self._is_chat_near_bottom()
+        if scroll_bottom:
+            self.chat_follow_bottom = True
+            self._chat_saved_scroll = None
+        elif not self.chat_follow_bottom and self.chat_scroll is not None:
+            old_vadj = self.chat_scroll.get_vadjustment()
+            if old_vadj is not None and old_vadj.get_upper() > old_vadj.get_page_size():
+                self._chat_saved_scroll = old_vadj.get_value()
 
         self._clear_card()
         self.card.remove_css_class("wide")
@@ -2166,6 +2214,7 @@ class HudMenu:
         scroll.set_propagate_natural_width(False)
         scroll.set_max_content_width(460)
         self.chat_scroll = scroll
+        self._attach_chat_scroll(scroll)
         self.card.append(scroll)
 
         if self.chat_messages and self.chat_service_checked and not self.chat_service_up:
@@ -2211,7 +2260,7 @@ class HudMenu:
         self.card.append(input_row)
         self._append_status(status_msg, is_error=is_error)
 
-        if was_near:
+        if self.chat_follow_bottom or self._chat_saved_scroll is not None:
             self._scroll_chat_to_bottom()
 
     def show_menu(self, view, toggle=True):
@@ -2232,6 +2281,9 @@ class HudMenu:
         self.entered_card = False
         self.chat_entry = None
         self.chat_scroll = None
+        self.chat_follow_bottom = True
+        self._chat_saved_scroll = None
+        self._chat_programmatic_scroll = False
         self.chat_active_label = None
         self.chat_active_role_label = None
         self.card.remove_css_class("wide")
@@ -2286,6 +2338,9 @@ class HudMenu:
         self.entered_card = False
         self.chat_entry = None
         self.chat_scroll = None
+        self.chat_follow_bottom = True
+        self._chat_saved_scroll = None
+        self._chat_programmatic_scroll = False
         self.chat_active_label = None
         self.chat_active_role_label = None
         self.window.set_visible(False)
