@@ -104,8 +104,8 @@ def get_monitor_bounds():
                 if m.get("disabled", False):
                     continue
                 scale = m.get("scale", 1.0) or 1.0
-                w = int(m.get("width", 1920) / scale)
-                h = int(m.get("height", 1080) / scale)
+                w = round(m.get("width", 1920) / scale)
+                h = round(m.get("height", 1080) / scale)
                 if m.get("transform", 0) % 2 == 1:
                     w, h = h, w
                 bounds.append({"x": m.get("x", 0), "y": m.get("y", 0), "w": w, "h": h})

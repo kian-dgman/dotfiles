@@ -13,9 +13,23 @@ import time
 UID = os.getuid()
 LOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.lock"
 SOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.sock"
-VALID_VIEWS = ("power", "wifi", "bluetooth", "audio", "battery")
+VALID_VIEWS = ("power", "wifi", "bluetooth", "audio", "battery", "display")
 EXIT_HIDE_DELAY_MS = 180
 CHARGE_STATE_PATH = "/var/lib/ideapad-charge-mode"
+MONITOR_SWITCH_SCRIPT = os.path.expanduser("~/.config/hypr/scripts/monitor_switch.py")
+
+DISPLAY_MODES = [
+    ("1", "e", "external", "󰍹", "External Only"),
+    ("2", "x", "extend", "󰍺", "Extend"),
+    ("3", "m", "mirror", "󰍼", "Mirror"),
+    ("4", "l", "laptop", "󰌢", "Laptop Only"),
+]
+DISPLAY_MODE_LABELS = {mode: label for _n, _a, mode, _i, label in DISPLAY_MODES}
+DISPLAY_SHORTCUTS = {}
+for _n, _a, _mode, _i, _lbl in DISPLAY_MODES:
+    DISPLAY_SHORTCUTS[_n] = _mode
+    DISPLAY_SHORTCUTS[f"kp_{_n}"] = _mode
+    DISPLAY_SHORTCUTS[_a] = _mode
 
 POWER_PROFILES = [
     ("performance", "󰓅", "Performance"),
@@ -203,6 +217,10 @@ button.hud-row.active {
     background-color: #ffffff;
     border-color: #ffffff;
     color: #000000;
+}
+
+button.hud-row:disabled {
+    opacity: 0.35;
 }
 
 label.hud-row-icon {
@@ -605,6 +623,16 @@ def set_charge_type(path, mode):
         return 1, str(exc)
 
 
+def query_display_status():
+    rc, out, err = run_cmd([sys.executable, MONITOR_SWITCH_SCRIPT, "--status"], timeout=5)
+    if rc != 0 or not out:
+        return False, {}, err or "Display status unavailable"
+    try:
+        return True, json.loads(out), ""
+    except ValueError as exc:
+        return False, {}, str(exc)
+
+
 class HudMenu:
     def __init__(self, app):
         self.app = app
@@ -615,12 +643,14 @@ class HudMenu:
         self.auth_active = False
         self.entered_card = False
         self._exit_timer_id = None
+        self._display_available_modes = set()
         self.views = {
             "power": self._open_power,
             "wifi": self._open_wifi,
             "bluetooth": self._open_bluetooth,
             "audio": self._open_audio,
             "battery": self._open_battery,
+            "display": self._open_display,
         }
         self._slider_timers = {}
 
@@ -742,6 +772,17 @@ class HudMenu:
                     if ch == shortcut:
                         self._run_power_action(cmd)
                         return True
+        elif self.active_view == "display":
+            key_name = Gdk.keyval_name(keyval)
+            if key_name:
+                ch = key_name.lower()
+                if ch in ("d", "n"):
+                    self._launch_nwg_displays()
+                    return True
+                mode = DISPLAY_SHORTCUTS.get(ch)
+                if mode and mode in self._display_available_modes:
+                    self._set_display_mode(mode)
+                    return True
         return False
 
     def _run_power_action(self, cmd):
@@ -1337,6 +1378,129 @@ class HudMenu:
 
         self._run_async(work, done)
 
+    def _render_display(self, state, status_msg="", is_error=False):
+        if not self.visible or self.active_view != "display":
+            return
+        self._clear_card()
+        self.card.add_css_class("wide")
+
+        ok, data, err_msg = state
+        monitors = data.get("monitors") or [] if isinstance(data, dict) else []
+        active_mode = data.get("mode", "") if isinstance(data, dict) else ""
+        available = data.get("available_modes") or [] if isinstance(data, dict) else []
+        self._display_available_modes = set(available)
+
+        if not ok:
+            sub = "Unavailable"
+        elif len(monitors) == 1 and monitors[0].get("is_laptop"):
+            sub = "Laptop only"
+        else:
+            sub = f"{len(monitors)} connected · {DISPLAY_MODE_LABELS.get(active_mode, active_mode)}"
+
+        refresh_btn = Gtk.Button(label="󰑐")
+        refresh_btn.add_css_class("hud-icon-btn")
+        refresh_btn.set_sensitive(not self.busy)
+        refresh_btn.connect("clicked", lambda _b: self._open_display())
+        self.card.append(self._build_header("DISPLAY", sub, (refresh_btn,)))
+
+        sec_mode = Gtk.Label(label="MODE")
+        sec_mode.add_css_class("hud-section")
+        sec_mode.set_xalign(0.0)
+        self.card.append(sec_mode)
+
+        has_avail_info = bool(available or monitors)
+        for num_key, alpha_key, mode_key, icon, label in DISPLAY_MODES:
+            is_act = mode_key == active_mode
+            is_avail = mode_key in self._display_available_modes
+            meta = "Active" if is_act else f"{num_key}/{alpha_key.upper()}"
+            btn = self._make_row(
+                icon,
+                label,
+                meta,
+                active=is_act,
+                on_click=lambda _b, m=mode_key: self._set_display_mode(m),
+            )
+            if has_avail_info and not is_avail:
+                btn.set_sensitive(False)
+            self.card.append(btn)
+
+        if monitors:
+            sec_out = Gtk.Label(label="OUTPUTS")
+            sec_out.add_css_class("hud-section")
+            sec_out.set_xalign(0.0)
+            self.card.append(sec_out)
+
+            for m in monitors:
+                icon = "󰌢" if m.get("is_laptop") else "󰍹"
+                if m.get("active"):
+                    hz = round(float(m.get("refresh", 60.0)))
+                    scale = float(m.get("scale", 1.0))
+                    meta = f"{m.get('width', 0)}x{m.get('height', 0)}@{hz} · {scale:g}x"
+                    if m.get("mirror"):
+                        meta = f"Mirror -> {m['mirror']}"
+                else:
+                    meta = "Off"
+                self.card.append(
+                    self._make_row(
+                        icon,
+                        m.get("name", ""),
+                        meta,
+                        on_click=lambda _b: self._launch_nwg_displays(),
+                    )
+                )
+
+        self.card.append(
+            self._make_row(
+                "󰒓",
+                "Display Settings",
+                "D",
+                on_click=lambda _b: self._launch_nwg_displays(),
+            )
+        )
+
+        if not ok and not status_msg:
+            status_msg = err_msg
+            is_error = True
+        self._append_status(status_msg, is_error=is_error)
+
+    def _open_display(self):
+        self._display_available_modes = set()
+        self._render_display((True, {"mode": "", "available_modes": [], "monitors": []}, ""), status_msg="Loading displays...")
+        self._run_async(query_display_status, self._render_display)
+
+    def _set_display_mode(self, mode):
+        if self.busy:
+            return
+        self.busy = True
+        label = DISPLAY_MODE_LABELS.get(mode, mode)
+        self._append_status(f"Switching to {label}...")
+
+        def work():
+            rc, _out, err = run_cmd([sys.executable, MONITOR_SWITCH_SCRIPT, "--mode", mode], timeout=15)
+            status_res = query_display_status()
+            msg = err.splitlines()[0] if rc != 0 and err else f"Applied {label}"
+            return rc != 0, msg, status_res
+
+        def done(res):
+            self.busy = False
+            is_err, msg, status_res = res
+            if self.visible and self.active_view == "display":
+                mon_name = get_active_monitor()
+                select_monitor(self.backdrop, mon_name)
+                select_monitor(self.window, mon_name)
+            self._render_display(status_res, status_msg=msg, is_error=is_err)
+
+        self._run_async(work, done)
+
+    def _launch_nwg_displays(self):
+        self.hide()
+        subprocess.Popen(
+            ["nwg-displays", "-w", f"/tmp/nwg-displays-workspaces-{UID}.conf"],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
     def show_menu(self, view, toggle=True):
         if toggle and self.visible and self.active_view == view:
             self.hide()
@@ -1466,9 +1630,9 @@ def run_daemon():
 
 
 def main():
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--daemon", action="store_true")
-    parser.add_argument("--show", choices=VALID_VIEWS)
+    parser = argparse.ArgumentParser(description="Hyprland monochrome HUD menu daemon")
+    parser.add_argument("--daemon", action="store_true", help="Run the persistent HUD daemon")
+    parser.add_argument("--show", choices=VALID_VIEWS, help="Show a specific HUD view")
     args = parser.parse_args()
 
     if args.show:

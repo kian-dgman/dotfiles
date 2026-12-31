@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
-"""Automatic two-mode monitor switcher for Hyprland and nwg-displays.
-
-Two exclusive modes:
-- Monitor mode: whenever any external monitor is connected, enable only the
-  external monitor(s) and disable the laptop internal panel (eDP-1).
-- Laptop mode: when no external monitor is connected, enable only eDP-1.
-
-Integrates with nwg-displays profiles (`laptop` and `monitor`), keeping
-`monitors.lua`, `monitors.conf` (if present), and `active_profile.json` in sync.
-"""
+"""Topology-aware monitor switcher for Hyprland and nwg-displays."""
 
 import argparse
 import datetime
 import fcntl
+import glob
 import json
 import os
 import select
@@ -32,6 +24,13 @@ NWG_CONFIG = os.path.join(NWG_DIR, "config")
 NWG_PROFILES_DIR = os.path.join(NWG_DIR, "profiles")
 NWG_ACTIVE_PROFILE = os.path.join(NWG_DIR, "active_profile.json")
 MONITOR_CACHE_FILE = os.path.join(NWG_DIR, "monitors_cache.json")
+TOPOLOGY_PROFILES_FILE = os.path.join(NWG_DIR, "topology_profiles.json")
+
+LID_STATE_GLOB = "/proc/acpi/button/lid/*/state"
+VALID_MODES = ("external", "extend", "mirror", "laptop")
+COLOR_MODES = ("auto", "wide", "edid", "hdr", "hdredid")
+SUSPEND_COOLDOWN_SECS = 5.0
+WAKE_COALESCE_SECS = 0.8
 
 TRANSFORMS_INT_TO_STR = {
     0: "normal",
@@ -78,12 +77,24 @@ DEFAULT_NWG_CONFIG = {
     "custom-mode": [],
     "use-desc": False,
     "confirm-timeout": 10,
-    "profile-bound-wallpapers": True,
+    "profile-bound-wallpapers": False,
 }
 
 
 def is_laptop_output(name):
     return name == "eDP-1" or name.startswith("eDP-")
+
+
+def output_key(m):
+    desc = (m.get("description") or "").strip()
+    return desc if desc else (m.get("name") or "").strip()
+
+
+def topology_key(monitors):
+    if monitors and all(is_laptop_output(m.get("name", "")) for m in monitors):
+        return "laptop"
+    keys = sorted(k for k in (output_key(m) for m in monitors) if k)
+    return "|".join(keys) if keys else "laptop"
 
 
 def load_json(path, default=None):
@@ -107,6 +118,37 @@ def get_nwg_config():
     if isinstance(cfg, dict):
         return cfg
     return dict(DEFAULT_NWG_CONFIG)
+
+
+def load_topology_store():
+    data = load_json(TOPOLOGY_PROFILES_FILE)
+    if isinstance(data, dict) and isinstance(data.get("topologies"), dict):
+        return data
+    return {"version": 1, "topologies": {}}
+
+
+def save_topology_store(store):
+    save_json(TOPOLOGY_PROFILES_FILE, store)
+
+
+def default_mode_for_monitors(monitors):
+    has_ext = any(not is_laptop_output(m.get("name", "")) for m in monitors)
+    return "external" if has_ext else "laptop"
+
+
+def resolve_mode(monitors, store=None):
+    if store is None:
+        store = load_topology_store()
+    tkey = topology_key(monitors)
+    entry = store.get("topologies", {}).get(tkey)
+    has_ext = any(not is_laptop_output(m.get("name", "")) for m in monitors)
+    if isinstance(entry, dict):
+        mode = entry.get("mode")
+        if mode in VALID_MODES:
+            if mode in ("external", "extend", "mirror") and not has_ext:
+                return "laptop"
+            return mode
+    return default_mode_for_monitors(monitors)
 
 
 def run_hyprctl(args):
@@ -135,13 +177,29 @@ def get_monitors_all():
         return []
 
 
+def is_lid_closed():
+    for path in sorted(glob.glob(LID_STATE_GLOB)):
+        try:
+            with open(path, "r") as f:
+                content = f.read().lower()
+            if "closed" in content:
+                return True
+            if "open" in content:
+                return False
+        except OSError:
+            continue
+    return False
+
+
 def spec_from_live_monitor(m):
     """Build an nwg-displays style display dict from a live hyprctl monitor dict."""
     t_val = m.get("transform", 0)
     transform = TRANSFORMS_INT_TO_STR.get(t_val, "normal")
     cm = m.get("colorManagementPreset", "")
-    color_mode = cm if cm in ("auto", "wide", "edid", "hdr", "hdredid") else ""
+    color_mode = cm if cm in COLOR_MODES else ""
     cur_fmt = m.get("currentFormat", "")
+    mirror_of = m.get("mirrorOf", "")
+    mirror = "" if mirror_of in (None, "", "none") else str(mirror_of)
     return {
         "name": m.get("name", ""),
         "description": m.get("description", ""),
@@ -156,7 +214,7 @@ def spec_from_live_monitor(m):
         "dpms": bool(m.get("dpmsStatus", True)),
         "adaptive_sync": bool(m.get("vrr", False)),
         "custom_mode": False,
-        "mirror": "",
+        "mirror": mirror,
         "ten_bit": cur_fmt in ("XRGB2101010", "XBGR2101010"),
         "color_mode": color_mode,
         "sdr_brightness": float(m.get("sdrBrightness", 1.0)),
@@ -180,8 +238,30 @@ def _match_spec_in_list(displays, name, description):
     return None
 
 
-def find_saved_spec(name, description, preferred_profile):
-    """Look up saved display settings from nwg-displays profiles and cache."""
+def _match_topo_output(topo_entry, name, description):
+    if not isinstance(topo_entry, dict):
+        return None
+    outputs = topo_entry.get("outputs")
+    if not isinstance(outputs, dict):
+        return None
+    for key in (description.strip() if description else "", name):
+        if key and isinstance(outputs.get(key), dict):
+            spec = dict(outputs[key])
+            if spec.get("physical_width", 0) > 0:
+                spec["name"] = name
+                if description:
+                    spec["description"] = description
+                return spec
+    return None
+
+
+def find_saved_spec(name, description, preferred_profile, topo_entry=None):
+    """Look up saved display settings from topology store, nwg-displays profiles, and cache."""
+    topo_spec = _match_topo_output(topo_entry, name, description)
+    if topo_spec:
+        topo_spec["active"] = True
+        return topo_spec
+
     candidates = []
     if preferred_profile:
         candidates.append(os.path.join(NWG_PROFILES_DIR, f"{preferred_profile}.json"))
@@ -218,62 +298,133 @@ def find_saved_spec(name, description, preferred_profile):
     return None
 
 
-def pick_preferred_mode(live_mon):
-    """Pick the best mode from availableModes when no saved profile exists."""
-    modes = live_mon.get("availableModes") or []
-    best = None
-    best_score = (-1, -1, -1.0)
-    for entry in modes:
-        if not isinstance(entry, str) or "@" not in entry:
-            continue
-        clean = entry[:-2] if entry.endswith("Hz") else entry
-        try:
-            wh, r_str = clean.split("@", 1)
-            w_str, h_str = wh.split("x", 1)
-            w, h, r = int(w_str), int(h_str), float(r_str)
-        except Exception:
-            continue
-        # Prefer first/highest resolution, then ~60Hz+ refresh
-        score = (w * h, 1 if r >= 59.0 else 0, r)
-        if score > best_score:
-            best_score = score
-            best = (w, h, round(r, 2))
-    return best
+def logical_size(spec, live_mon=None):
+    w = spec.get("physical_width") or (live_mon.get("width") if live_mon else 0) or 1920
+    h = spec.get("physical_height") or (live_mon.get("height") if live_mon else 0) or 1080
+    scale = spec.get("scale")
+    if not isinstance(scale, (int, float)) or scale <= 0:
+        live_scale = live_mon.get("scale") if live_mon else None
+        scale = live_scale if isinstance(live_scale, (int, float)) and live_scale > 0 else 1.0
+    t_code = TRANSFORMS_STR_TO_INT.get(spec.get("transform", "normal"), 0)
+    if t_code % 2 == 1:
+        w, h = h, w
+    return int(round(w / scale)), int(round(h / scale))
 
 
-def build_target_spec(live_mon, preferred_profile, pos_x=0, pos_y=0):
+def build_target_spec(live_mon, preferred_profile, pos_x=0, pos_y=0, topo_entry=None, preserve_pos=False):
     name = live_mon.get("name", "")
     desc = live_mon.get("description", "")
-    saved = find_saved_spec(name, desc, preferred_profile)
+    saved = find_saved_spec(name, desc, preferred_profile, topo_entry=topo_entry)
     if saved:
-        saved["x"] = pos_x
-        saved["y"] = pos_y
+        if not preserve_pos:
+            saved["x"] = pos_x
+            saved["y"] = pos_y
         saved["active"] = True
+        saved["mirror"] = ""
         return saved
 
-    # Unknown output (or first-time laptop): use its currently active mode if
-    # already enabled, otherwise pick highest available mode with auto scale.
     if not live_mon.get("disabled", True) and live_mon.get("width", 0) > 0:
         spec = spec_from_live_monitor(live_mon)
-        spec["x"] = pos_x
-        spec["y"] = pos_y
+        if not preserve_pos:
+            spec["x"] = pos_x
+            spec["y"] = pos_y
         spec["active"] = True
+        spec["mirror"] = ""
         return spec
 
+    # Unseen disabled output: emit "preferred" + "auto" and resolve actual mode after modeset.
     spec = dict(DEFAULT_LAPTOP_SPEC)
     spec["name"] = name
     spec["description"] = desc
     spec["x"] = pos_x
     spec["y"] = pos_y
     spec["scale"] = "auto"
-    mode = pick_preferred_mode(live_mon)
-    if mode:
-        spec["physical_width"], spec["physical_height"], spec["refresh"] = mode
-    else:
-        spec["physical_width"] = 0
-        spec["physical_height"] = 0
-        spec["refresh"] = 60.0
+    spec["physical_width"] = 0
+    spec["physical_height"] = 0
+    spec["refresh"] = 60.0
+    spec["mirror"] = ""
     return spec
+
+
+def _has_saved_positions(topo_entry, mons):
+    if len(mons) <= 1:
+        return False
+    if not isinstance(topo_entry, dict):
+        return False
+    outputs = topo_entry.get("outputs")
+    if not isinstance(outputs, dict):
+        return False
+    coords = set()
+    for m in mons:
+        spec = _match_topo_output(topo_entry, m.get("name", ""), m.get("description", ""))
+        if not spec or not spec.get("active", False):
+            return False
+        coords.add((int(spec.get("x", 0)), int(spec.get("y", 0))))
+    return len(coords) == len(mons)
+
+
+def build_target_specs(monitors, mode, topo_entry=None):
+    laptop_mons = [m for m in monitors if is_laptop_output(m.get("name", ""))]
+    ext_mons = [m for m in monitors if not is_laptop_output(m.get("name", ""))]
+    target_specs = []
+
+    if mode == "mirror":
+        ordered = ext_mons + laptop_mons
+        if not ordered:
+            return target_specs
+        primary = ordered[0]
+        p_prof = "laptop" if is_laptop_output(primary.get("name", "")) else "monitor"
+        p_spec = build_target_spec(primary, p_prof, pos_x=0, pos_y=0, topo_entry=topo_entry)
+        p_spec["mirror"] = ""
+        target_specs.append(p_spec)
+        for sec in ordered[1:]:
+            s_spec = dict(DEFAULT_LAPTOP_SPEC)
+            s_spec.update({
+                "name": sec.get("name", ""),
+                "description": sec.get("description", ""),
+                "x": 0,
+                "y": 0,
+                "physical_width": 0,
+                "physical_height": 0,
+                "scale": "auto",
+                "active": True,
+                "mirror": primary["name"],
+            })
+            target_specs.append(s_spec)
+        return target_specs
+
+    if mode == "external" and ext_mons:
+        enabled_mons, disabled_mons = ext_mons, laptop_mons
+    elif mode == "extend" and ext_mons:
+        enabled_mons, disabled_mons = ext_mons + laptop_mons, []
+    else:
+        enabled_mons, disabled_mons = laptop_mons, ext_mons
+
+    preserve = _has_saved_positions(topo_entry, enabled_mons)
+    curr_x = 0
+    for mon in enabled_mons:
+        prof = "laptop" if is_laptop_output(mon.get("name", "")) else "monitor"
+        spec = build_target_spec(
+            mon,
+            prof,
+            pos_x=curr_x,
+            pos_y=0,
+            topo_entry=topo_entry,
+            preserve_pos=preserve,
+        )
+        target_specs.append(spec)
+        lw, _ = logical_size(spec, mon)
+        curr_x += lw
+
+    for mon in disabled_mons:
+        target_specs.append({
+            "name": mon["name"],
+            "description": mon.get("description", ""),
+            "active": False,
+            "mirror": "",
+        })
+
+    return target_specs
 
 
 def format_hyprctl_monitor_rule(spec):
@@ -396,8 +547,10 @@ def update_nwg_active_profile(profile_name):
 
 
 def ensure_default_profiles():
-    """Ensure laptop.json and monitor.json exist in nwg-displays profiles."""
+    """Ensure config and laptop.json exist in nwg-displays profiles."""
     os.makedirs(NWG_PROFILES_DIR, exist_ok=True)
+    if not os.path.isfile(NWG_CONFIG):
+        save_json(NWG_CONFIG, dict(DEFAULT_NWG_CONFIG))
     nwg_cfg = get_nwg_config()
 
     laptop_path = os.path.join(NWG_PROFILES_DIR, "laptop.json")
@@ -420,7 +573,6 @@ def update_profile_and_cache(profile_name, specs):
             merged.append(dict(s))
             seen.add(s["name"])
         elif not s.get("active", True) and is_laptop_output(s["name"]):
-            # Preserve valid laptop resolution in monitor.json even while disabled
             laptop_spec = find_saved_spec(s["name"], s.get("description", ""), "laptop")
             if not laptop_spec:
                 laptop_spec = dict(DEFAULT_LAPTOP_SPEC)
@@ -445,6 +597,46 @@ def update_profile_and_cache(profile_name, specs):
     save_json(MONITOR_CACHE_FILE, cache)
 
 
+def update_topology_store(monitors, mode, specs, save_mode=True, save_outputs=True):
+    store = load_topology_store()
+    topos = store.setdefault("topologies", {})
+    tkey = topology_key(monitors)
+    entry = topos.get(tkey)
+    if not isinstance(entry, dict):
+        entry = {}
+    if save_mode:
+        entry["mode"] = mode
+    entry["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+
+    if save_outputs:
+        outputs = entry.get("outputs")
+        if not isinstance(outputs, dict):
+            outputs = {}
+        for s in specs:
+            key = output_key(s)
+            if not key:
+                continue
+            if s.get("physical_width", 0) > 0 and not s.get("mirror"):
+                outputs[key] = dict(s)
+            elif not s.get("active", True):
+                prev = outputs.get(key)
+                if isinstance(prev, dict) and prev.get("physical_width", 0) > 0:
+                    prev_copy = dict(prev)
+                    prev_copy["active"] = False
+                    outputs[key] = prev_copy
+                else:
+                    saved = find_saved_spec(s["name"], s.get("description", ""), "laptop" if is_laptop_output(s["name"]) else "monitor")
+                    if saved and saved.get("physical_width", 0) > 0:
+                        saved["active"] = False
+                        outputs[key] = saved
+                    else:
+                        outputs[key] = dict(s)
+        entry["outputs"] = outputs
+
+    topos[tkey] = entry
+    save_topology_store(store)
+
+
 def state_already_matches(monitors, target_specs):
     by_name = {m["name"]: m for m in monitors}
     for spec in target_specs:
@@ -455,16 +647,57 @@ def state_already_matches(monitors, target_specs):
         is_active = not m.get("disabled", False)
         if want_active != is_active:
             return False
-        if want_active:
+        if not want_active:
+            continue
+
+        want_mirror = str(spec.get("mirror") or "")
+        if want_mirror == "none":
+            want_mirror = ""
+        actual_mirror = str(m.get("mirrorOf") or "")
+        if actual_mirror == "none":
+            actual_mirror = ""
+        if actual_mirror != want_mirror:
+            return False
+
+        if not want_mirror:
             if int(m.get("x", 0)) != int(spec.get("x", 0)) or int(m.get("y", 0)) != int(spec.get("y", 0)):
                 return False
-            w = spec.get("physical_width", 0)
-            h = spec.get("physical_height", 0)
-            if w and h and (int(m.get("width", 0)) != int(w) or int(m.get("height", 0)) != int(h)):
+
+        w = spec.get("physical_width", 0)
+        h = spec.get("physical_height", 0)
+        if w and h:
+            if int(m.get("width", 0)) != int(w) or int(m.get("height", 0)) != int(h):
                 return False
-            scale = spec.get("scale")
-            if isinstance(scale, (int, float)) and abs(float(m.get("scale", 1.0)) - float(scale)) > 0.01:
+            r = spec.get("refresh", 0)
+            if r and "refreshRate" in m and abs(float(m.get("refreshRate", 0)) - float(r)) > 0.5:
                 return False
+
+        scale = spec.get("scale")
+        if isinstance(scale, (int, float)) and abs(float(m.get("scale", 1.0)) - float(scale)) > 0.01:
+            return False
+
+        want_t = TRANSFORMS_STR_TO_INT.get(spec.get("transform", "normal"), 0)
+        if int(m.get("transform", 0)) != want_t:
+            return False
+
+        if bool(m.get("vrr", False)) != bool(spec.get("adaptive_sync", False)):
+            return False
+
+        want_cm = spec.get("color_mode") or ""
+        actual_cm = str(m.get("colorManagementPreset", "") or "")
+        if want_cm:
+            if actual_cm != want_cm:
+                return False
+        elif actual_cm in ("wide", "edid", "hdr", "hdredid"):
+            return False
+
+        want_ten_bit = bool(spec.get("ten_bit", False)) or want_cm in ("hdr", "hdredid")
+        actual_fmt = m.get("currentFormat", "")
+        if actual_fmt or want_ten_bit:
+            actual_ten_bit = actual_fmt in ("XRGB2101010", "XBGR2101010")
+            if want_ten_bit != actual_ten_bit:
+                return False
+
     return True
 
 
@@ -475,96 +708,243 @@ def get_runtime_dir():
     return "/tmp"
 
 
+def _acquire_sync_lock():
+    runtime_dir = get_runtime_dir()
+    fd = open(os.path.join(runtime_dir, "hypr_monitor_sync.lock"), "w")
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def _release_sync_lock(fd):
+    if fd is not None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        fd.close()
+
+
+def trigger_lid_suspend():
+    ts_path = os.path.join(get_runtime_dir(), "hypr_lid_suspend.ts")
+    now = time.monotonic()
+    try:
+        with open(ts_path, "r") as f:
+            last = float(f.read().strip())
+        if now - last < SUSPEND_COOLDOWN_SECS:
+            return
+    except Exception:
+        pass
+
+    try:
+        with open(ts_path, "w") as f:
+            f.write(f"{now}\n")
+    except OSError:
+        pass
+
+    subprocess.run(["loginctl", "lock-session"], check=False)
+    subprocess.Popen(
+        ["systemctl", "suspend-then-hibernate"],
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def sync_monitors(dry_run=False, force_modeset=False):
     ensure_default_profiles()
-    sync_lock_fd = None
-    if not dry_run:
-        runtime_dir = get_runtime_dir()
-        sync_lock_fd = open(os.path.join(runtime_dir, "hypr_monitor_sync.lock"), "w")
-        fcntl.flock(sync_lock_fd, fcntl.LOCK_EX)
-
+    lock_fd = None if dry_run else _acquire_sync_lock()
     try:
         monitors = get_monitors_all()
         if not monitors:
             return
         _sync_monitors_impl(monitors, dry_run=dry_run, force_modeset=force_modeset)
     finally:
-        if sync_lock_fd is not None:
-            fcntl.flock(sync_lock_fd, fcntl.LOCK_UN)
-            sync_lock_fd.close()
+        _release_sync_lock(lock_fd)
 
 
-def _sync_monitors_impl(monitors, dry_run=False, force_modeset=False):
+def _apply_target_specs(target_specs, monitors):
+    enabled_specs = [s for s in target_specs if s.get("active", True)]
+    disabled_specs = [s for s in target_specs if not s.get("active", True)]
 
-    laptop_mons = [m for m in monitors if is_laptop_output(m.get("name", ""))]
+    primary_specs = [s for s in enabled_specs if not s.get("mirror")]
+    mirror_specs = [s for s in enabled_specs if s.get("mirror")]
+
+    # Enable primary outputs before mirror outputs and before disabling internal panel.
+    for spec in primary_specs + mirror_specs:
+        rule = format_hyprctl_monitor_rule(spec)
+        run_hyprctl(["keyword", "monitor", rule])
+        run_hyprctl(["dispatch", "dpms", "on", spec["name"]])
+
+    if disabled_specs and enabled_specs:
+        time.sleep(0.1)
+
+    for spec in disabled_specs:
+        run_hyprctl(["dispatch", "dpms", "off", spec["name"]])
+        rule = format_hyprctl_monitor_rule(spec)
+        run_hyprctl(["keyword", "monitor", rule])
+
+    updated_monitors = {m["name"]: m for m in get_monitors_all()}
+    for spec in target_specs:
+        if spec.get("active", True) and not spec.get("mirror") and (
+            spec.get("physical_width", 0) == 0 or isinstance(spec.get("scale"), str)
+        ):
+            live = updated_monitors.get(spec["name"])
+            if live and not live.get("disabled", False) and live.get("width", 0) > 0:
+                resolved = spec_from_live_monitor(live)
+                spec.update(resolved)
+
+
+def _sync_monitors_impl(monitors, dry_run=False, force_modeset=False, mode_override=None, persist_mode=False):
     ext_mons = [m for m in monitors if not is_laptop_output(m.get("name", ""))]
+    lid_closed = is_lid_closed()
 
-    if ext_mons:
-        profile_name = "monitor"
-        target_specs = []
-        curr_x = 0
-        for ext in ext_mons:
-            spec = build_target_spec(ext, "monitor", pos_x=curr_x, pos_y=0)
-            target_specs.append(spec)
-            w = spec.get("physical_width") or ext.get("width") or 1920
-            s = spec.get("scale") if isinstance(spec.get("scale"), (int, float)) else 1.0
-            curr_x += int(round(w / s))
+    if not ext_mons and lid_closed:
+        if dry_run:
+            print(json.dumps({
+                "topology_key": topology_key(monitors),
+                "mode": "suspend",
+                "lid_closed": True,
+                "already_ok": False,
+                "specs": [],
+            }, indent=2))
+            return
+        trigger_lid_suspend()
+        return
 
-        for lap in laptop_mons:
-            lap_spec = {
-                "name": lap["name"],
-                "description": lap.get("description", ""),
-                "active": False,
-            }
-            target_specs.append(lap_spec)
-    else:
-        profile_name = "laptop"
-        target_specs = []
-        for lap in laptop_mons:
-            target_specs.append(build_target_spec(lap, "laptop", pos_x=0, pos_y=0))
+    store = load_topology_store()
+    tkey = topology_key(monitors)
+    topo_entry = store.get("topologies", {}).get(tkey)
+    saved_mode = mode_override or resolve_mode(monitors, store)
+    effective_mode = "external" if (ext_mons and lid_closed) else saved_mode
 
+    target_specs = build_target_specs(monitors, effective_mode, topo_entry=topo_entry)
     already_ok = state_already_matches(monitors, target_specs)
 
     if dry_run:
-        print(json.dumps({"profile": profile_name, "already_ok": already_ok, "specs": target_specs}, indent=2))
+        print(json.dumps({
+            "topology_key": tkey,
+            "mode": effective_mode,
+            "lid_closed": lid_closed,
+            "already_ok": already_ok,
+            "specs": target_specs,
+        }, indent=2))
         return
 
+    nwg_profile = "laptop" if effective_mode == "laptop" else "monitor"
     if not already_ok or force_modeset:
-        # Always enable active target monitor(s) BEFORE disabling eDP-1 so Hyprland
-        # keeps at least one active output and migrates workspaces cleanly.
-        enabled_specs = [s for s in target_specs if s.get("active", True)]
-        disabled_specs = [s for s in target_specs if not s.get("active", True)]
-
-        for spec in enabled_specs:
-            rule = format_hyprctl_monitor_rule(spec)
-            run_hyprctl(["keyword", "monitor", rule])
-            run_hyprctl(["dispatch", "dpms", "on", spec["name"]])
-
-        # Brief settle before disabling internal panel when switching to external
-        if disabled_specs and enabled_specs:
-            time.sleep(0.1)
-
-        for spec in disabled_specs:
-            run_hyprctl(["dispatch", "dpms", "off", spec["name"]])
-            rule = format_hyprctl_monitor_rule(spec)
-            run_hyprctl(["keyword", "monitor", rule])
-
-        # Resolve actual dimensions/refresh for any "preferred"/"auto" external monitor
-        updated_monitors = {m["name"]: m for m in get_monitors_all()}
-        for spec in target_specs:
-            if spec.get("active", True) and (spec.get("physical_width", 0) == 0 or isinstance(spec.get("scale"), str)):
-                live = updated_monitors.get(spec["name"])
-                if live and not live.get("disabled", False) and live.get("width", 0) > 0:
-                    spec["physical_width"] = int(live["width"])
-                    spec["physical_height"] = int(live["height"])
-                    spec["refresh"] = round(float(live.get("refreshRate", 60.0)), 2)
-                    spec["scale"] = float(live.get("scale", 1.0))
-
+        _apply_target_specs(target_specs, monitors)
         if not already_ok:
-            write_monitors_files(target_specs, profile_name)
-            update_profile_and_cache(profile_name, target_specs)
+            write_monitors_files(target_specs, effective_mode)
+            update_profile_and_cache(nwg_profile, target_specs)
+            if not (ext_mons and lid_closed):
+                update_topology_store(
+                    monitors,
+                    saved_mode,
+                    target_specs,
+                    save_mode=persist_mode or (tkey not in store.get("topologies", {})),
+                    save_outputs=(effective_mode != "mirror"),
+                )
+    elif persist_mode:
+        update_topology_store(
+            monitors,
+            saved_mode,
+            target_specs,
+            save_mode=True,
+            save_outputs=(effective_mode != "mirror"),
+        )
 
-    update_nwg_active_profile(profile_name)
+    update_nwg_active_profile(nwg_profile)
+
+
+def apply_mode(requested_mode):
+    ensure_default_profiles()
+    lock_fd = _acquire_sync_lock()
+    try:
+        monitors = get_monitors_all()
+        if not monitors:
+            print("[monitor_switch] no monitors reported by Hyprland", file=sys.stderr)
+            return 1
+        has_ext = any(not is_laptop_output(m.get("name", "")) for m in monitors)
+        if requested_mode in ("external", "extend", "mirror") and not has_ext:
+            print(f"[monitor_switch] mode '{requested_mode}' requires an external monitor", file=sys.stderr)
+            return 1
+
+        target_mode = default_mode_for_monitors(monitors) if requested_mode == "auto" else requested_mode
+        _sync_monitors_impl(
+            monitors,
+            force_modeset=False,
+            mode_override=target_mode,
+            persist_mode=True,
+        )
+        return 0
+    finally:
+        _release_sync_lock(lock_fd)
+
+
+def build_status_payload(monitors, store=None, lid_closed=False):
+    if store is None:
+        store = load_topology_store()
+    has_ext = any(not is_laptop_output(m.get("name", "")) for m in monitors)
+    available_modes = list(VALID_MODES) if has_ext else ["laptop"]
+    if (
+        "Generated by nwg-displays" in _first_line(MONITORS_LUA)
+        or "Generated by nwg-displays" in _first_line(MONITORS_CONF)
+    ):
+        mode = _detect_applied_mode(monitors) or resolve_mode(monitors, store)
+    else:
+        mode = resolve_mode(monitors, store)
+    mon_list = []
+    for m in monitors:
+        mirror_of = m.get("mirrorOf", "")
+        mirror = "" if mirror_of in (None, "", "none") else str(mirror_of)
+        mon_list.append({
+            "name": m.get("name", ""),
+            "description": m.get("description", ""),
+            "is_laptop": is_laptop_output(m.get("name", "")),
+            "active": not bool(m.get("disabled", False)),
+            "x": int(m.get("x", 0)),
+            "y": int(m.get("y", 0)),
+            "width": int(m.get("width", 0)),
+            "height": int(m.get("height", 0)),
+            "refresh": round(float(m.get("refreshRate", 60.0)), 2),
+            "scale": float(m.get("scale", 1.0)),
+            "transform": TRANSFORMS_INT_TO_STR.get(m.get("transform", 0), "normal"),
+            "mirror": mirror,
+        })
+    return {
+        "topology_key": topology_key(monitors),
+        "mode": mode,
+        "available_modes": available_modes,
+        "lid_closed": lid_closed,
+        "monitors": mon_list,
+    }
+
+
+def print_status():
+    monitors = get_monitors_all()
+    if not monitors:
+        print("[monitor_switch] no monitors reported by Hyprland", file=sys.stderr)
+        return 1
+    payload = build_status_payload(monitors, lid_closed=is_lid_closed())
+    print(json.dumps(payload, indent=2))
+    return 0
+
+
+def handle_lid_closed():
+    ensure_default_profiles()
+    lock_fd = _acquire_sync_lock()
+    try:
+        monitors = get_monitors_all()
+        if not monitors:
+            return
+        ext_mons = [m for m in monitors if not is_laptop_output(m.get("name", ""))]
+        if ext_mons:
+            _sync_monitors_impl(monitors, mode_override="external", persist_mode=False)
+        else:
+            trigger_lid_suspend()
+    finally:
+        _release_sync_lock(lock_fd)
+
+
+def handle_lid_open():
+    sync_monitors()
 
 
 def dpms_off_active():
@@ -594,51 +974,79 @@ def signal_daemon_wake():
 
 
 def handle_wake():
-    """Re-modeset active monitor and keep eDP-1 off after resume from sleep."""
+    """Re-modeset active monitor and keep disabled panel off after resume from sleep."""
+    if signal_daemon_wake():
+        return
     sync_monitors(force_modeset=True)
-    if not signal_daemon_wake():
-        for delay in (1.0, 2.5):
-            time.sleep(delay)
-            sync_monitors(force_modeset=True)
+    for delay in (1.0, 2.5):
+        time.sleep(delay)
+        sync_monitors(force_modeset=True)
+
+
+def _first_line(path):
+    try:
+        with open(path, "r") as f:
+            return f.readline()
+    except OSError:
+        return ""
+
+
+def _detect_applied_mode(monitors):
+    ext_active = [m for m in monitors if not is_laptop_output(m.get("name", "")) and not m.get("disabled", False)]
+    lap_active = [m for m in monitors if is_laptop_output(m.get("name", "")) and not m.get("disabled", False)]
+    if ext_active:
+        if any(m.get("mirrorOf") not in (None, "", "none") for m in monitors):
+            return "mirror"
+        if lap_active:
+            return "extend"
+        return "external"
+    if lap_active:
+        return "laptop"
+    return None
 
 
 def sync_from_nwg_apply():
-    """After nwg-displays Apply settles, save any user-applied monitor settings."""
+    """After nwg-displays Apply settles, persist user-applied layout and regenerate monitors.lua."""
+    if (
+        "Generated by nwg-displays" not in _first_line(MONITORS_LUA)
+        and "Generated by nwg-displays" not in _first_line(MONITORS_CONF)
+    ):
+        return
+
+    lock_fd = _acquire_sync_lock()
     try:
-        with open(MONITORS_LUA, "r") as f:
-            first_line = f.readline()
-    except Exception:
-        return
+        monitors = get_monitors_all()
+        if not monitors:
+            return
+        mode = _detect_applied_mode(monitors)
+        if not mode:
+            return
 
-    if "Generated by nwg-displays" not in first_line:
-        return
-
-    monitors = get_monitors_all()
-    if not monitors:
-        return
-
-    ext_active = [m for m in monitors if not is_laptop_output(m.get("name", "")) and not m.get("disabled", False)]
-    lap_active = [m for m in monitors if is_laptop_output(m.get("name", "")) and not m.get("disabled", False)]
-
-    if ext_active and not lap_active:
-        specs = [spec_from_live_monitor(m) for m in ext_active]
+        specs = []
         for m in monitors:
-            if is_laptop_output(m.get("name", "")):
-                specs.append({"name": m["name"], "description": m.get("description", ""), "active": False})
-        update_profile_and_cache("monitor", specs)
-        update_nwg_active_profile("monitor")
-    elif ext_active and lap_active:
-        # Both enabled via GUI; preserve external monitor settings and enforce external-only mode
-        specs = [spec_from_live_monitor(m) for m in ext_active]
-        for m in monitors:
-            if is_laptop_output(m.get("name", "")):
-                specs.append({"name": m["name"], "description": m.get("description", ""), "active": False})
-        update_profile_and_cache("monitor", specs)
-        sync_monitors()
-    elif lap_active and not any(not is_laptop_output(m.get("name", "")) for m in monitors):
-        specs = [spec_from_live_monitor(m) for m in lap_active]
-        update_profile_and_cache("laptop", specs)
-        update_nwg_active_profile("laptop")
+            if not m.get("disabled", False):
+                specs.append(spec_from_live_monitor(m))
+            else:
+                specs.append({
+                    "name": m["name"],
+                    "description": m.get("description", ""),
+                    "active": False,
+                    "mirror": "",
+                })
+
+        nwg_profile = "laptop" if mode == "laptop" else "monitor"
+        write_monitors_files(specs, mode)
+        update_profile_and_cache(nwg_profile, specs)
+        update_topology_store(
+            monitors,
+            mode,
+            specs,
+            save_mode=True,
+            save_outputs=(mode != "mirror"),
+        )
+        update_nwg_active_profile(nwg_profile)
+    finally:
+        _release_sync_lock(lock_fd)
 
 
 def get_socket2_path():
@@ -647,6 +1055,34 @@ def get_socket2_path():
         return None
     runtime_dir = os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     return os.path.join(runtime_dir, "hypr", sig, ".socket2.sock")
+
+
+def parse_socket_events(buf):
+    events = []
+    while "\n" in buf:
+        line, buf = buf.split("\n", 1)
+        if line:
+            events.append(line.split(">>", 1)[0])
+    return events, buf
+
+
+def _drain_socket_events(sock, buf, duration):
+    deadline = time.monotonic() + duration
+    collected = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        readable, _, _ = select.select([sock], [], [], remaining)
+        if not readable:
+            break
+        chunk = sock.recv(4096)
+        if not chunk:
+            return collected, buf, True
+        buf += chunk.decode("utf-8", errors="ignore")
+        ev, buf = parse_socket_events(buf)
+        collected.extend(ev)
+    return collected, buf, False
 
 
 def _start_sleep_watcher(wake_w_fd):
@@ -727,7 +1163,12 @@ def run_daemon():
 
     pending_nwg_sync_at = None
     wake_deadlines = []
+    last_wake_at = -WAKE_COALESCE_SECS
     initial_synced = False
+
+    hotplug_events = ("monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2")
+    add_events = ("monitoradded", "monitoraddedv2")
+    remove_events = ("monitorremoved", "monitorremovedv2")
 
     try:
         while True:
@@ -754,14 +1195,14 @@ def run_daemon():
 
                         if wake_r in readable:
                             try:
-                                data = os.read(wake_r, 64)
+                                os.read(wake_r, 64)
                             except OSError:
-                                data = b""
+                                pass
                             now = time.monotonic()
-                            if b"w" in data:
+                            if now - last_wake_at >= WAKE_COALESCE_SECS:
+                                last_wake_at = now
                                 sync_monitors(force_modeset=True)
-                            # Schedule follow-up checks for monitors that re-handshake slowly
-                            wake_deadlines = [now + 1.0, now + 2.5, now + 4.5]
+                                wake_deadlines = [now + 1.0, now + 2.5, now + 4.5]
 
                         now = time.monotonic()
                         while wake_deadlines and now >= wake_deadlines[0]:
@@ -779,28 +1220,33 @@ def run_daemon():
 
                         chunk = s.recv(4096)
                         if not chunk:
-                            # Compositor closed socket2 (Hyprland exited)
                             return
 
                         buf += chunk.decode("utf-8", errors="ignore")
-                        while "\n" in buf:
-                            line, buf = buf.split("\n", 1)
-                            event = line.split(">>", 1)[0]
-                            if event in ("monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"):
-                                pending_nwg_sync_at = None
-                                # Debounce rapid hotplug events
-                                time.sleep(0.25)
-                                while select.select([s], [], [], 0)[0]:
-                                    extra = s.recv(4096)
-                                    if not extra:
-                                        return
-                                    buf += extra.decode("utf-8", errors="ignore")
-                                    if "\n" in buf:
-                                        buf = buf.rsplit("\n", 1)[-1]
-                                sync_monitors()
-                            elif event == "configreloaded":
-                                confirm_timeout = int(get_nwg_config().get("confirm-timeout", 10))
-                                pending_nwg_sync_at = time.monotonic() + confirm_timeout + 2
+                        events, buf = parse_socket_events(buf)
+                        ev_set = set(events)
+                        saw_reload = "configreloaded" in ev_set
+
+                        if ev_set.intersection(hotplug_events):
+                            pending_nwg_sync_at = None
+                            drained, buf, closed = _drain_socket_events(s, buf, 0.25)
+                            if closed:
+                                return
+                            ev_set.update(drained)
+
+                            if ev_set.intersection(remove_events) and not ev_set.intersection(add_events):
+                                # Extra grace window so transient DP/USB-C link drops don't flash eDP-1.
+                                grace, buf, closed = _drain_socket_events(s, buf, 0.25)
+                                if closed:
+                                    return
+                                ev_set.update(grace)
+
+                            saw_reload = "configreloaded" in ev_set
+                            sync_monitors()
+
+                        if saw_reload:
+                            confirm_timeout = int(get_nwg_config().get("confirm-timeout", 10))
+                            pending_nwg_sync_at = time.monotonic() + confirm_timeout + 2
             except FileNotFoundError:
                 return
             except Exception as e:
@@ -816,11 +1262,15 @@ def run_daemon():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Hyprland two-mode monitor switcher")
+    parser = argparse.ArgumentParser(description="Hyprland topology-aware monitor switcher")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--once", action="store_true", help="Sync monitors once and exit")
     group.add_argument("--daemon", action="store_true", help="Run hotplug listener daemon")
     group.add_argument("--dry-run", action="store_true", help="Print target config without applying")
+    group.add_argument("--status", action="store_true", help="Print current display topology and mode as JSON")
+    group.add_argument("--mode", choices=("auto",) + VALID_MODES, help="Set and apply display mode for current topology")
+    group.add_argument("--lid-closed", action="store_true", help="Handle laptop lid close event")
+    group.add_argument("--lid-open", action="store_true", help="Handle laptop lid open event")
     group.add_argument("--dpms-off", action="store_true", help="Turn DPMS off on active monitor(s)")
     group.add_argument("--dpms-on", action="store_true", help="Restore active monitor DPMS and enforce mode")
     group.add_argument("--before-sleep", action="store_true", help="Prepare active monitor before suspend")
@@ -831,6 +1281,14 @@ def main():
         sync_monitors(dry_run=True)
     elif args.once:
         sync_monitors()
+    elif args.status:
+        sys.exit(print_status())
+    elif args.mode:
+        sys.exit(apply_mode(args.mode))
+    elif args.lid_closed:
+        handle_lid_closed()
+    elif args.lid_open:
+        handle_lid_open()
     elif args.dpms_off:
         dpms_off_active()
     elif args.dpms_on:

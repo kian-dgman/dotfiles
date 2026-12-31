@@ -168,15 +168,19 @@ def main():
 
     while True:
         now = time.monotonic()
-        if now - last_mon_check > 5.0:
-            monitors = get_monitor_bounds()
-            last_mon_check = now
-
         pos = get_cursor_pos(default=None)
         if pos is None:
             time.sleep(IDLE_POLL)
             continue
         cx, cy = pos
+
+        if now - last_mon_check >= 5.0 or not any(
+            m["x"] <= cx < m["x"] + m["w"] and m["y"] <= cy < m["y"] + m["h"]
+            for m in monitors
+        ):
+            monitors = get_monitor_bounds()
+            last_mon_check = now
+
         mon = current_monitor(monitors, cx, cy)
         rel_x = cx - mon["x"]
         rel_y = cy - mon["y"]

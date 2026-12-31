@@ -37,11 +37,14 @@ def main():
 
     while True:
         now = time.monotonic()
-        if now - last_mon_check > 5.0:
+        cx, cy = get_cursor_pos()
+        if now - last_mon_check >= 5.0 or not any(
+            m["x"] <= cx < m["x"] + m["w"] and m["y"] <= cy < m["y"] + m["h"]
+            for m in monitors
+        ):
             monitors = get_monitor_bounds()
             last_mon_check = now
 
-        cx, cy = get_cursor_pos()
         mon = current_monitor(monitors, cx, cy)
         rel_x = cx - mon["x"]
         rel_y = cy - mon["y"]

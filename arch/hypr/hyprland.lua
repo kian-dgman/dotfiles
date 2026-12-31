@@ -34,6 +34,8 @@ local menu = "bash -c 'pkill -INT -x rofi || rofi -show drun &'"
 local waybar = "bash -c 'pkill waybar || (cd \"$HOME\" && waybar &)'"
 local swaync = "swaync-client -t -sw"
 local powerMenu = os.getenv("HOME") .. "/.config/hypr/scripts/hud_menu.py --show power"
+local displayMenu = os.getenv("HOME") .. "/.config/hypr/scripts/hud_menu.py --show display"
+local monitorSwitch = os.getenv("HOME") .. "/.config/hypr/scripts/monitor_switch.py"
 local lockScreen = "loginctl lock-session"
 local actions = os.getenv("HOME") .. "/.config/hypr/scripts/swaync_actions.sh"
 local screenshot = actions .. " screenshot"
@@ -71,7 +73,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("bash -c 'command -v cliphist >/dev/null && { wl-paste --type text --watch cliphist store & wl-paste --type image --watch cliphist store & }'")
 	hl.exec_cmd(hypr_scripts .. "/session/restore.sh &")
 	hl.exec_cmd(hypr_scripts .. "/session/daemon.sh &")
-	hl.exec_cmd("batsignal -w 20 -c 10 -d 5")
+	hl.exec_cmd("batsignal -w 20 -c 8 -d 5")
 end)
 
 -------------------------------
@@ -257,7 +259,9 @@ hl.bind(mainMod .. " + V", hl.dsp.window.float({ action = "toggle" }))
 hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(menu))
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(swaync))
 hl.bind(mainMod .. " + N", hl.dsp.exec_cmd(waybar))
-hl.bind(mainMod .. " + P", hl.dsp.window.pseudo()) -- dwindle
+hl.bind(mainMod .. " + P", hl.dsp.exec_cmd(displayMenu))
+hl.bind(mainMod .. " + SHIFT + P", hl.dsp.window.pseudo()) -- dwindle
+hl.bind("XF86Display", hl.dsp.exec_cmd(displayMenu), { locked = false })
 hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle
 hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd(powerMenu))
 hl.bind(mainMod .. " + CTRL + L", hl.dsp.exec_cmd(lockScreen))
@@ -276,6 +280,10 @@ hl.bind(mainMod .. " + ALT + period", hl.dsp.exec_cmd(brighten))
 -- Switch workspaces with mainMod + H/L
 hl.bind(mainMod .. " + H", hl.dsp.focus({ workspace = "e-1" }))
 hl.bind(mainMod .. " + L", hl.dsp.focus({ workspace = "e+1" }))
+
+-- Move current workspace across monitors with mainMod + SHIFT + H/L
+hl.bind(mainMod .. " + SHIFT + H", hl.dsp.workspace.move({ monitor = "l" }))
+hl.bind(mainMod .. " + SHIFT + L", hl.dsp.workspace.move({ monitor = "r" }))
 
 -- Move focus with mainMod + ALT + H/J/K/L
 hl.bind(mainMod .. " + ALT + H", hl.dsp.focus({ direction = "left" }))
@@ -325,6 +333,10 @@ hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), { locked = true })
+
+-- Clamshell lid switch handling
+hl.bind("switch:on:Lid Switch", hl.dsp.exec_cmd(monitorSwitch .. " --lid-closed"), { locked = true })
+hl.bind("switch:off:Lid Switch", hl.dsp.exec_cmd(monitorSwitch .. " --lid-open"), { locked = true })
 
 --------------------------------
 ---- WINDOWS AND WORKSPACES ----
@@ -410,4 +422,15 @@ hl.window_rule({
 
 	move = "20 monitor_h-120",
 	float = true,
+})
+
+-- Display Settings (nwg-displays) floating dialog
+hl.window_rule({
+	name = "display-settings-float",
+	match = { class = "^nwg-displays$" },
+
+	float = true,
+	center = true,
+	size = "960 640",
+	border_size = 1,
 })
