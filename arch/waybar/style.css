@@ -100,8 +100,8 @@ window#waybar {
   color: #d29922;
 }
 
-#battery.critical:not(.charging) {
-  background-color: #eb4d4b;
+#battery.critical:not(.charging),
+#battery.danger:not(.charging) {
   color: #ffffff;
 }
 

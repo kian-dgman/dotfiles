@@ -55,11 +55,14 @@
         "adapter": "ADP0",
         "states": {
             "good": 95,
-            "warning": 30,
-            "critical": 15
+            "warning": 20,
+            "critical": 8,
+            "danger": 5
         },
         "full-at-plugged": true,
         "format": "{capacity}% {icon}",
+        "format-discharging-critical": "{capacity}% <span color='#eb4d4b'>{icon}</span>",
+        "format-discharging-danger": "{capacity}% <span color='#eb4d4b'>{icon}</span>",
         "format-full": "{capacity}% {icon}",
         "format-charging": "{capacity}% ",
         "format-plugged": "{capacity}% ",
