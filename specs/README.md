@@ -1,6 +1,6 @@
 # Change Specs (`specs/`)
 
-For non-trivial features or multi-component behavior changes, write a short delta spec here as `NNN-<slug>.md` (e.g., `001-lockscreen-media-widget.md`) and align on it before editing configs or scripts. After implementation, update `../SPEC.md` so the main spec reflects live behavior.
+For non-trivial features or multi-component behavior changes, write a short delta spec here as `NNN-<slug>.md` (e.g., `001-lockscreen-media-widget.md`) and align on it before editing configs or scripts. Once implemented and folded into `../SPEC.md`, remove the completed delta spec so `specs/` stays clean and `SPEC.md` remains the single source of truth.
 
 ## Delta Spec Template
 

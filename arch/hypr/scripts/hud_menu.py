@@ -19,14 +19,24 @@ VALID_VIEWS = ("power", "wifi", "bluetooth", "audio", "battery", "display", "cha
 EXIT_HIDE_DELAY_MS = 180
 CHARGE_STATE_PATH = "/var/lib/ideapad-charge-mode"
 MONITOR_SWITCH_SCRIPT = os.path.expanduser("~/.config/hypr/scripts/monitor_switch.py")
+SWAYNC_ACTIONS_SCRIPT = os.path.expanduser("~/.config/hypr/scripts/swaync_actions.sh")
 CHAT_MAX_CONTEXT = 12
 CHAT_MAX_HISTORY = 40
 CHAT_STREAM_THROTTLE_S = 0.04
+CHAT_CARD_WIDTH = 480
+CHAT_SCROLL_WIDTH = 520
+CHAT_SCROLL_HEIGHT = 440
+CHAT_WRAP_CHARS = 62
+OLLAMA_SERVICE = "ollama.service"
+OLLAMA_START_TIMEOUT_S = 4.0
+OLLAMA_POLL_INTERVAL_S = 0.2
+SYSTEMCTL_AUTO_TIMEOUT_S = 15
+SYSTEMCTL_INTERACTIVE_TIMEOUT_S = 30
 
 DISPLAY_MODES = [
     ("1", "e", "external", "󰍹", "External Only"),
     ("2", "x", "extend", "󰍺", "Extend"),
-    ("3", "m", "mirror", "󰍼", "Mirror"),
+    ("3", "m", "mirror", "󰄘", "Mirror"),
     ("4", "l", "laptop", "󰌢", "Laptop Only"),
 ]
 DISPLAY_MODE_LABELS = {mode: label for _n, _a, mode, _i, label in DISPLAY_MODES}
@@ -101,7 +111,7 @@ box.hud-card.wide {
 }
 
 box.hud-card.chat {
-    min-width: 420px;
+    min-width: __CHAT_CARD_WIDTH__px;
 }
 
 box.hud-header {
@@ -150,6 +160,12 @@ button.hud-icon-btn {
 }
 
 button.hud-icon-btn:hover {
+    background-color: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
+}
+
+button.hud-icon-btn.active {
     background-color: #ffffff;
     border-color: #ffffff;
     color: #000000;
@@ -337,6 +353,10 @@ label.hud-vol-pct {
     min-width: 38px;
 }
 
+box.hud-chat-list {
+    padding-bottom: 4px;
+}
+
 box.hud-chat-turn {
     padding: 2px 2px 0 2px;
 }
@@ -368,6 +388,12 @@ label.hud-chat-body {
     color: #ffffff;
 }
 
+label.hud-chat-body selection,
+label.hud-chat-user selection {
+    background-color: #ffffff;
+    color: #000000;
+}
+
 label.hud-chat-hint {
     font-family: "JetBrainsMono Nerd Font", monospace;
     font-size: 12px;
@@ -390,7 +416,7 @@ box.hud-chat-input {
 button.hud-submit:disabled {
     opacity: 0.35;
 }
-"""
+""".replace("__CHAT_CARD_WIDTH__", str(CHAT_CARD_WIDTH))
 
 
 def run_cmd(cmd, timeout=10):
@@ -742,6 +768,26 @@ def _abort_http_stream(res):
     threading.Thread(target=lambda r=res: r.close(), daemon=True).start()
 
 
+def _is_connection_error_msg(err_msg):
+    low = (err_msg or "").lower()
+    return any(
+        tok in low
+        for tok in (
+            "connection refused",
+            "errno 111",
+            "connection reset",
+            "broken pipe",
+            "timed out",
+            "temporary failure in name resolution",
+            "name or service not known",
+            "network is unreachable",
+            "no route to host",
+            "cannot assign requested address",
+            "remote end closed",
+        )
+    )
+
+
 def stream_ollama_chat(
     model,
     messages,
@@ -752,6 +798,7 @@ def stream_ollama_chat(
     base_url=None,
     timeout=60,
     on_open=None,
+    on_thinking=None,
 ):
     url = f"{(base_url or ollama_base_url()).rstrip('/')}/api/chat"
     payload_msgs = [
@@ -768,6 +815,7 @@ def stream_ollama_chat(
     )
 
     res = None
+    seen_content = False
     try:
         res = urllib.request.urlopen(req, timeout=timeout)
         if on_open is not None:
@@ -788,9 +836,15 @@ def stream_ollama_chat(
                 if on_error is not None and not (cancel_event and cancel_event.is_set()):
                     on_error(str(chunk["error"]))
                 return
-            delta = (chunk.get("message") or {}).get("content", "")
-            if delta and on_chunk is not None:
-                on_chunk(delta)
+            msg_obj = chunk.get("message") or {}
+            thinking_delta = msg_obj.get("thinking", "")
+            delta = msg_obj.get("content", "")
+            if thinking_delta and not seen_content and not delta and on_thinking is not None:
+                on_thinking(thinking_delta)
+            if delta:
+                seen_content = True
+                if on_chunk is not None:
+                    on_chunk(delta)
             if chunk.get("done"):
                 break
         if on_done is not None and not (cancel_event and cancel_event.is_set()):
@@ -842,6 +896,13 @@ class HudMenu:
         self.chat_service_up = False
         self.chat_service_checked = False
         self.chat_streaming = False
+        self.chat_pinned = False
+        self.chat_owned_service = False
+        self.chat_starting = False
+        self.chat_pending_prompt = ""
+        self.chat_auto_start_denied = False
+        self._ollama_lock = threading.Lock()
+        self._ollama_desired_active = False
         self.chat_generation = 0
         self.chat_cancel_event = None
         self.chat_response_stream = None
@@ -850,8 +911,15 @@ class HudMenu:
         self.chat_follow_bottom = True
         self._chat_saved_scroll = None
         self._chat_programmatic_scroll = False
+        self._chat_scroll_idle_id = None
         self.chat_active_label = None
         self.chat_active_role_label = None
+        self.chat_active_copy_btn = None
+        self.chat_action_btn = None
+        self.chat_switch_btn = None
+        self.chat_refresh_btn = None
+        self.chat_pin_btn = None
+        self.chat_start_btn = None
         self.views = {
             "power": self._open_power,
             "wifi": self._open_wifi,
@@ -933,17 +1001,8 @@ class HudMenu:
             self._exit_timer_id = None
 
     def _should_hold_open(self):
-        if self.pw_ssid is not None or self.auth_active:
+        if self.pw_ssid is not None or self.auth_active or self.active_view == "chat":
             return True
-        if self.active_view == "chat":
-            if self.chat_streaming:
-                return True
-            if self.chat_entry is not None:
-                if self.chat_entry.get_text().strip():
-                    return True
-                has_focus = getattr(self.chat_entry, "has_focus", None)
-                if callable(has_focus) and has_focus():
-                    return True
         if self.win_motion.get_property("contains-pointer"):
             return True
         state = self.win_motion.get_current_event_state() | self.backdrop_motion.get_current_event_state()
@@ -995,7 +1054,7 @@ class HudMenu:
             return
         self._schedule_hover_hide()
 
-    def _on_key_pressed(self, _ctrl, keyval, _keycode, _state):
+    def _on_key_pressed(self, _ctrl, keyval, _keycode, state):
         if keyval == Gdk.KEY_Escape:
             if self.pw_ssid is not None:
                 self.pw_ssid = None
@@ -1025,6 +1084,25 @@ class HudMenu:
                 if mode and mode in self._display_available_modes:
                     self._set_display_mode(mode)
                     return True
+        elif self.active_view == "chat":
+            key_name = Gdk.keyval_name(keyval) or ""
+            if (state & Gdk.ModifierType.CONTROL_MASK) and key_name.lower() == "l":
+                self._clear_chat()
+                return True
+            if (
+                (keyval == Gdk.KEY_Up or key_name == "Up")
+                and self.chat_entry is not None
+                and self.chat_entry.has_focus()
+                and not self.chat_entry.get_text().strip()
+            ):
+                last_user = next(
+                    (m["content"] for m in reversed(self.chat_messages) if m.get("role") == "user" and m.get("content")),
+                    "",
+                )
+                if last_user:
+                    self.chat_entry.set_text(last_user)
+                    self.chat_entry.set_position(-1)
+                    return True
         return False
 
     def _run_power_action(self, cmd):
@@ -1053,7 +1131,21 @@ class HudMenu:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _cancel_chat_scroll_idle(self):
+        if self._chat_scroll_idle_id is not None:
+            GLib.source_remove(self._chat_scroll_idle_id)
+            self._chat_scroll_idle_id = None
+
     def _clear_card(self):
+        self._cancel_chat_scroll_idle()
+        self.chat_active_label = None
+        self.chat_active_role_label = None
+        self.chat_active_copy_btn = None
+        self.chat_action_btn = None
+        self.chat_switch_btn = None
+        self.chat_refresh_btn = None
+        self.chat_pin_btn = None
+        self.chat_start_btn = None
         child = self.card.get_first_child()
         while child is not None:
             nxt = child.get_next_sibling()
@@ -1598,9 +1690,26 @@ class HudMenu:
         self._render_battery(query_battery(include_profile=False))
         self._run_async(query_battery, self._render_battery)
 
+    def _notify_swaync_sync(self):
+        if not os.path.isfile(SWAYNC_ACTIONS_SCRIPT):
+            return
+        try:
+            subprocess.Popen(
+                [SWAYNC_ACTIONS_SCRIPT, "sync-profile"],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+        except OSError:
+            pass
+
     def _set_power_profile(self, profile):
         def work():
             rc, _out, err = run_cmd(["powerprofilesctl", "set", profile], timeout=5)
+            if rc == 0:
+                self._notify_swaync_sync()
             msg = err.splitlines()[0] if rc != 0 and err else ""
             return rc != 0, msg, query_battery()
 
@@ -1761,7 +1870,8 @@ class HudMenu:
 
         def on_bounds_changed(*_args):
             if self.chat_scroll is scroll:
-                self._sync_chat_scroll()
+                # Defer past GtkViewport::size_allocate so transcript bounds match vadjustment.
+                self._scroll_chat_to_bottom()
 
         def on_value_changed(*_args):
             if self.chat_scroll is not scroll or self._chat_programmatic_scroll:
@@ -1773,7 +1883,6 @@ class HudMenu:
             self.chat_follow_bottom = (vadj.get_value() + page) >= (upper - 24)
             self._chat_saved_scroll = None if self.chat_follow_bottom else vadj.get_value()
 
-        # Re-sync after GTK4 finishes measuring wrapped text and updates adjustment bounds.
         vadj.connect("notify::upper", on_bounds_changed)
         vadj.connect("notify::page-size", on_bounds_changed)
         vadj.connect("value-changed", on_value_changed)
@@ -1806,18 +1915,236 @@ class HudMenu:
 
     def _scroll_chat_to_bottom(self):
         scroll = self.chat_scroll
-        if scroll is None:
+        if scroll is None or self._chat_scroll_idle_id is not None:
             return
-        GLib.idle_add(
-            lambda s=scroll: (
-                self._sync_chat_scroll() if (self.visible and self.active_view == "chat" and self.chat_scroll is s) else None,
-                GLib.SOURCE_REMOVE,
-            )[1]
-        )
+
+        def on_idle():
+            self._chat_scroll_idle_id = None
+            if self.visible and self.active_view == "chat" and self.chat_scroll is scroll:
+                self._sync_chat_scroll()
+            return GLib.SOURCE_REMOVE
+
+        self._chat_scroll_idle_id = GLib.idle_add(on_idle)
 
     def _open_chat(self):
+        self._ollama_desired_active = True
+        self.chat_auto_start_denied = False
+        if not self.chat_service_up:
+            self.chat_starting = True
         self._render_chat(scroll_bottom=True)
-        self._refresh_chat_models()
+        self._focus_chat_entry()
+        self._ensure_ollama_on_open()
+
+    def _poll_ollama_until_ready(self, timeout_s=OLLAMA_START_TIMEOUT_S):
+        deadline = time.monotonic() + timeout_s
+        while True:
+            if not self._ollama_desired_active:
+                return False, []
+            up, models, _err = query_ollama_models(timeout=1)
+            if up:
+                return True, models
+            if time.monotonic() >= deadline:
+                return False, []
+            time.sleep(OLLAMA_POLL_INTERVAL_S)
+
+    def _finish_ollama_startup(self, res):
+        self.chat_starting = False
+        self.auth_active = False
+        self._manual_starting = False
+        if not res or res.get("cancelled") or not self._ollama_desired_active:
+            return
+        if not self.visible or self.active_view != "chat":
+            return
+
+        up = res["up"]
+        models = res["models"]
+        err = res.get("err", "")
+        is_err = bool(res.get("is_error", not up))
+        unchanged = (
+            self.chat_service_checked
+            and self.chat_entry is not None
+            and up == self.chat_service_up
+            and models == self.chat_models
+            and res.get("pinned", self.chat_pinned) == self.chat_pinned
+            and not self.chat_pending_prompt
+            and not err
+        )
+
+        self.chat_service_checked = True
+        self.chat_service_up = up
+        self.chat_models = models
+        self.chat_owned_service = res.get("owned", self.chat_owned_service)
+        self.chat_pinned = res.get("pinned", self.chat_pinned)
+        self.chat_auto_start_denied = res.get("auto_denied", False)
+        if models:
+            if self.chat_model not in models:
+                self.chat_model = models[0]
+        else:
+            self.chat_model = ""
+
+        pending = self.chat_pending_prompt
+        self.chat_pending_prompt = ""
+
+        if pending:
+            if up and self.chat_model:
+                self._render_chat(status_msg="", is_error=False, scroll_bottom=True)
+                self._send_chat_prompt(prompt_override=pending)
+                return
+            fail_msg = err or ("No models installed (run: ollama pull <model>)" if up else "Failed to start Ollama")
+            self._render_chat(status_msg=fail_msg, is_error=True)
+            if self.chat_entry is not None and not self.chat_entry.get_text().strip():
+                self.chat_entry.set_text(pending)
+                self.chat_entry.set_position(-1)
+            self._focus_chat_entry()
+            return
+
+        if not unchanged:
+            self._render_chat(status_msg=err, is_error=is_err)
+        self._focus_chat_entry()
+
+    def _start_and_poll_ollama(self, interactive):
+        cmd = ["systemctl", "start", OLLAMA_SERVICE] if interactive else [
+            "systemctl", "start", "--no-ask-password", OLLAMA_SERVICE,
+        ]
+        timeout = SYSTEMCTL_INTERACTIVE_TIMEOUT_S if interactive else SYSTEMCTL_AUTO_TIMEOUT_S
+        rc, _out, err = run_cmd(cmd, timeout=timeout)
+        if rc != 0:
+            low = (err or "").lower()
+            is_auth_err = (
+                "interactive authentication" in low
+                or "authentication" in low
+                or "access denied" in low
+                or not err
+            )
+            msg = (
+                "Polkit rule needed for auto-start"
+                if (not interactive and is_auth_err)
+                else (err.splitlines()[0] if err else "Failed to start Ollama")
+            )
+            return {
+                "up": False,
+                "models": [],
+                "err": msg,
+                "is_error": interactive,
+                "owned": False,
+                "pinned": self.chat_pinned,
+                "auto_denied": not interactive,
+            }
+
+        up, models = self._poll_ollama_until_ready()
+        if not self._ollama_desired_active:
+            if not self.chat_pinned:
+                rc_stop, _out, _err = run_cmd(
+                    ["systemctl", "stop", "--no-ask-password", OLLAMA_SERVICE],
+                    timeout=SYSTEMCTL_AUTO_TIMEOUT_S,
+                )
+                if rc_stop == 0:
+                    self._notify_swaync_sync()
+            return {
+                "up": False,
+                "models": [],
+                "err": "",
+                "owned": False,
+                "pinned": self.chat_pinned,
+                "auto_denied": False,
+                "cancelled": True,
+            }
+        if up:
+            self._notify_swaync_sync()
+            return {
+                "up": True,
+                "models": models,
+                "err": "",
+                "is_error": False,
+                "owned": True,
+                "pinned": self.chat_pinned,
+                "auto_denied": False,
+            }
+        return {
+            "up": False,
+            "models": [],
+            "err": f"Ollama did not respond within {int(OLLAMA_START_TIMEOUT_S)}s",
+            "is_error": True,
+            "owned": True,
+            "pinned": self.chat_pinned,
+            "auto_denied": False,
+        }
+
+    def _ensure_ollama_on_open(self):
+        def work():
+            with self._ollama_lock:
+                if not self._ollama_desired_active:
+                    return None
+                up, models, _err_msg = query_ollama_models(timeout=1.5)
+                if up:
+                    external = not self.chat_owned_service
+                    return {
+                        "up": True,
+                        "models": models,
+                        "err": "",
+                        "is_error": False,
+                        "owned": self.chat_owned_service,
+                        "pinned": True if external else self.chat_pinned,
+                        "auto_denied": False,
+                    }
+
+                if not self._ollama_desired_active:
+                    return None
+                return self._start_and_poll_ollama(interactive=False)
+
+        self._run_async(work, self._finish_ollama_startup)
+
+    def _auto_stop_ollama(self, should_stop):
+        if not should_stop:
+            return
+
+        def work():
+            with self._ollama_lock:
+                if self._ollama_desired_active or self.chat_pinned:
+                    return None
+                rc, _out, _err = run_cmd(
+                    ["systemctl", "stop", "--no-ask-password", OLLAMA_SERVICE],
+                    timeout=SYSTEMCTL_AUTO_TIMEOUT_S,
+                )
+                if rc == 0:
+                    self._notify_swaync_sync()
+                return rc == 0
+
+        def done(stopped):
+            if stopped and not self._ollama_desired_active:
+                self.chat_service_up = False
+                self.chat_owned_service = False
+                self.chat_starting = False
+                self.chat_models = []
+                self.chat_model = ""
+            return GLib.SOURCE_REMOVE
+
+        def runner():
+            res = work()
+            if res is not None:
+                GLib.idle_add(done, res)
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    def _leave_chat_view(self):
+        if self.chat_streaming or self.chat_cancel_event is not None or self.chat_response_stream is not None:
+            self._cancel_chat_stream(preserve_partial=True, rerender=False)
+        self.chat_pending_prompt = ""
+        self._ollama_desired_active = False
+        should_stop = self.chat_owned_service and not self.chat_pinned and (self.chat_service_up or self.chat_starting)
+        if should_stop:
+            self.chat_service_up = False
+            self.chat_starting = False
+            self._auto_stop_ollama(True)
+
+    def _toggle_chat_pin(self):
+        self.chat_pinned = not self.chat_pinned
+        if not self.chat_pinned:
+            self.chat_owned_service = True
+            status = "Ollama will stop when chat closes"
+        else:
+            status = "Ollama will stay on after chat closes"
+        self._render_chat(status_msg=status)
         self._focus_chat_entry()
 
     def _refresh_chat_models(self):
@@ -1834,6 +2161,10 @@ class HudMenu:
                 and service_up == self.chat_service_up
                 and models == self.chat_models
             )
+            if service_up and not self.chat_service_up and not self.chat_owned_service:
+                self.chat_pinned = True
+            elif not service_up:
+                self.chat_owned_service = False
             self.chat_service_checked = True
             self.chat_service_up = service_up
             self.chat_models = models
@@ -1898,55 +2229,50 @@ class HudMenu:
             self._append_status(str(exc) or "Clipboard copy failed", is_error=True)
         self._focus_chat_entry()
 
-    def _start_ollama_service(self):
-        if self.busy:
+    def _start_ollama_service(self, interactive=True):
+        if self.chat_starting or self.busy:
             return
-        self.busy = True
-        self.auth_active = True
-        self._append_status("Starting Ollama service...")
+        self.chat_starting = True
+        self._manual_starting = interactive
+        self.chat_auto_start_denied = False
+        if interactive:
+            self.auth_active = True
+        if self.chat_start_btn is not None:
+            self.chat_start_btn.set_label("Starting...")
+            self.chat_start_btn.set_sensitive(False)
+        self._render_chat(status_msg="Starting Ollama service...")
 
         def work():
-            rc, _out, err = run_cmd(["systemctl", "start", "ollama.service"], timeout=30)
-            if rc != 0:
-                msg = err.splitlines()[0] if err else "Failed to start Ollama"
-                return False, [], msg
-            for _ in range(15):
-                up, models, _qerr = query_ollama_models(timeout=1)
-                if up:
-                    return True, models, ""
-                time.sleep(0.2)
-            return False, [], "Ollama did not respond within 3s"
+            with self._ollama_lock:
+                if not self._ollama_desired_active:
+                    return None
+                return self._start_and_poll_ollama(interactive=interactive)
 
-        def done(res):
-            self.busy = False
-            self.auth_active = False
-            if not self.visible or self.active_view != "chat":
-                return
-            up, models, msg = res
-            self.chat_service_checked = True
-            self.chat_service_up = up
-            self.chat_models = models
-            if models and self.chat_model not in models:
-                self.chat_model = models[0]
-            self._render_chat(status_msg=msg, is_error=not up)
-            self._focus_chat_entry()
+        self._run_async(work, self._finish_ollama_startup)
 
-        self._run_async(work, done)
-
-    def _send_chat_prompt(self):
+    def _send_chat_prompt(self, prompt_override=None):
         if self.chat_streaming or self.chat_entry is None:
             return
-        prompt = self.chat_entry.get_text().strip()
+        prompt = (self.chat_entry.get_text() if prompt_override is None else prompt_override).strip()
         if not prompt:
+            if not self.chat_service_up and not self.chat_starting:
+                self._start_ollama_service(interactive=True)
             return
-        if not self.chat_service_up:
-            self._append_status("Ollama service is off", is_error=True)
+        if self.chat_starting or not self.chat_service_up:
+            if prompt_override is None:
+                self.chat_entry.set_text("")
+            self.chat_pending_prompt = prompt
+            self._append_status("Starting Ollama — prompt queued...")
+            if not self.chat_starting:
+                self._start_ollama_service(interactive=True)
+            self._focus_chat_entry()
             return
         if not self.chat_model:
             self._append_status("No models installed (run: ollama pull <model>)", is_error=True)
             return
 
-        self.chat_entry.set_text("")
+        if prompt_override is None:
+            self.chat_entry.set_text("")
         self.chat_messages.append({"role": "user", "content": prompt, "model": ""})
         if len(self.chat_messages) > CHAT_MAX_HISTORY - 1:
             self.chat_messages = self.chat_messages[-(CHAT_MAX_HISTORY - 1):]
@@ -1966,7 +2292,15 @@ class HudMenu:
 
         assistant_idx = len(self.chat_messages) - 1
         state_lock = threading.Lock()
-        stream_state = {"text": "", "last_push": 0.0, "timer_pending": False}
+        stream_state = {
+            "text": "",
+            "opened": False,
+            "last_push": 0.0,
+            "timer_pending": False,
+            "thinking_chars": 0,
+            "last_think_push": 0.0,
+            "think_timer_pending": False,
+        }
 
         def apply_text(text_val):
             if req_gen != self.chat_generation or cancel_event.is_set() or not self.chat_streaming:
@@ -1985,12 +2319,58 @@ class HudMenu:
                     self._scroll_chat_to_bottom()
             return GLib.SOURCE_REMOVE
 
+        def apply_thinking(think_count):
+            if req_gen != self.chat_generation or cancel_event.is_set() or not self.chat_streaming:
+                return GLib.SOURCE_REMOVE
+            if assistant_idx < len(self.chat_messages) and self.chat_messages[assistant_idx]["content"]:
+                return GLib.SOURCE_REMOVE
+            if (
+                self.visible
+                and self.active_view == "chat"
+                and self.chat_active_role_label is not None
+            ):
+                self.chat_active_role_label.set_text(f"Thinking · {think_count}...")
+            return GLib.SOURCE_REMOVE
+
         def on_open(res):
             with state_lock:
                 if req_gen == self.chat_generation and not cancel_event.is_set():
                     self.chat_response_stream = res
+                    stream_state["opened"] = True
                 else:
                     _abort_http_stream(res)
+
+        def on_thinking(delta):
+            if req_gen != self.chat_generation or cancel_event.is_set():
+                return
+            now = time.monotonic()
+            push_count = None
+            schedule_timer = False
+            with state_lock:
+                if stream_state["text"]:
+                    return
+                stream_state["thinking_chars"] += len(delta)
+                if now - stream_state["last_think_push"] >= CHAT_STREAM_THROTTLE_S:
+                    stream_state["last_think_push"] = now
+                    stream_state["think_timer_pending"] = False
+                    push_count = stream_state["thinking_chars"]
+                elif not stream_state["think_timer_pending"]:
+                    stream_state["think_timer_pending"] = True
+                    schedule_timer = True
+
+            if push_count is not None:
+                GLib.idle_add(apply_thinking, push_count)
+            elif schedule_timer:
+                def flush_think_timer():
+                    with state_lock:
+                        stream_state["think_timer_pending"] = False
+                        if stream_state["text"]:
+                            return GLib.SOURCE_REMOVE
+                        stream_state["last_think_push"] = time.monotonic()
+                        count = stream_state["thinking_chars"]
+                    return apply_thinking(count)
+
+                GLib.timeout_add(int(CHAT_STREAM_THROTTLE_S * 1000), flush_think_timer)
 
         def on_chunk(delta):
             if req_gen != self.chat_generation or cancel_event.is_set():
@@ -2029,10 +2409,40 @@ class HudMenu:
                     return GLib.SOURCE_REMOVE
                 self.chat_streaming = False
                 self.chat_response_stream = None
+                if not final_text:
+                    if assistant_idx < len(self.chat_messages):
+                        self.chat_messages.pop(assistant_idx)
+                    if self.visible and self.active_view == "chat":
+                        self._render_chat(scroll_bottom=self.chat_follow_bottom)
+                        self._focus_chat_entry()
+                    return GLib.SOURCE_REMOVE
                 if assistant_idx < len(self.chat_messages):
                     self.chat_messages[assistant_idx]["content"] = final_text
                 if self.visible and self.active_view == "chat":
-                    self._render_chat(scroll_bottom=self.chat_follow_bottom)
+                    if (
+                        self.chat_active_label is not None
+                        and self.chat_action_btn is not None
+                        and self.chat_scroll is not None
+                    ):
+                        self.chat_active_label.set_text(final_text)
+                        if self.chat_active_role_label is not None:
+                            self.chat_active_role_label.set_text(model or "OLLAMA")
+                        if self.chat_active_copy_btn is not None:
+                            self.chat_active_copy_btn.set_sensitive(bool(final_text))
+                        self.chat_active_label = None
+                        self.chat_active_role_label = None
+                        self.chat_active_copy_btn = None
+                        self.chat_action_btn.set_label("Send")
+                        no_models = self.chat_service_up and not self.chat_models
+                        self.chat_action_btn.set_sensitive(not no_models)
+                        if self.chat_switch_btn is not None:
+                            self.chat_switch_btn.set_sensitive(True)
+                        if self.chat_refresh_btn is not None:
+                            self.chat_refresh_btn.set_sensitive(not self.busy)
+                        if self.chat_follow_bottom:
+                            self._scroll_chat_to_bottom()
+                    else:
+                        self._render_chat(scroll_bottom=self.chat_follow_bottom)
                     self._focus_chat_entry()
                 return GLib.SOURCE_REMOVE
 
@@ -2041,17 +2451,34 @@ class HudMenu:
         def on_error(err_msg):
             with state_lock:
                 partial_text = stream_state["text"]
+                was_opened = stream_state["opened"]
 
             def fail():
                 if req_gen != self.chat_generation or cancel_event.is_set():
                     return GLib.SOURCE_REMOVE
                 self.chat_streaming = False
                 self.chat_response_stream = None
+                is_conn = (not was_opened) and (not partial_text) and _is_connection_error_msg(err_msg)
                 if assistant_idx < len(self.chat_messages):
                     if partial_text:
                         self.chat_messages[assistant_idx]["content"] = partial_text
                     elif not self.chat_messages[assistant_idx]["content"]:
                         self.chat_messages.pop(assistant_idx)
+                if is_conn:
+                    self.chat_service_up = False
+                    self.chat_owned_service = False
+                    self.chat_starting = False
+                    self._notify_swaync_sync()
+                    if (
+                        self.chat_entry is not None
+                        and not self.chat_entry.get_text().strip()
+                        and self.chat_messages
+                        and self.chat_messages[-1].get("role") == "user"
+                        and self.chat_messages[-1].get("content") == prompt
+                    ):
+                        self.chat_messages.pop()
+                        self.chat_entry.set_text(prompt)
+                        self.chat_entry.set_position(-1)
                 if self.visible and self.active_view == "chat":
                     self._render_chat(status_msg=err_msg, is_error=True, scroll_bottom=True)
                     self._focus_chat_entry()
@@ -2069,9 +2496,45 @@ class HudMenu:
                 "on_error": on_error,
                 "cancel_event": cancel_event,
                 "on_open": on_open,
+                "on_thinking": on_thinking,
             },
             daemon=True,
         ).start()
+
+    def _make_chat_label(self, text, css_class, selectable=False):
+        lbl = Gtk.Label(label=text)
+        lbl.add_css_class(css_class)
+        lbl.set_wrap(True)
+        lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        lbl.set_max_width_chars(CHAT_WRAP_CHARS)
+        lbl.set_xalign(0.0)
+        if selectable:
+            lbl.set_selectable(True)
+        return lbl
+
+    def _build_ollama_start_box(self, horizontal=False):
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL if horizontal else Gtk.Orientation.VERTICAL,
+            spacing=8,
+        )
+        if horizontal:
+            box.add_css_class("hud-chat-input")
+        lbl = Gtk.Label(label="Starting Ollama..." if self.chat_starting else "Ollama service is off")
+        lbl.add_css_class("hud-sub" if horizontal else "hud-chat-hint")
+        lbl.set_xalign(0.0)
+        if horizontal:
+            lbl.set_hexpand(True)
+        box.append(lbl)
+
+        start_btn = Gtk.Button(label="Starting..." if self.chat_starting else "Start Ollama")
+        start_btn.add_css_class("hud-submit")
+        if not horizontal:
+            start_btn.set_halign(Gtk.Align.START)
+        start_btn.set_sensitive(not self.chat_starting and not self.busy)
+        start_btn.connect("clicked", lambda _b: self._start_ollama_service(interactive=True))
+        self.chat_start_btn = start_btn
+        box.append(start_btn)
+        return box
 
     def _render_chat(self, status_msg="", is_error=False, scroll_bottom=False):
         if not self.visible or self.active_view != "chat":
@@ -2092,23 +2555,43 @@ class HudMenu:
         self.chat_active_label = None
         self.chat_active_role_label = None
 
-        if not self.chat_service_checked:
+        if self.chat_starting and not self.chat_service_up:
+            sub = "Starting Ollama..."
+        elif not self.chat_service_checked:
             sub = "Checking Ollama..."
         elif not self.chat_service_up:
             sub = "Service off"
         elif not self.chat_models:
             sub = "No models"
         else:
-            sub = self.chat_model
+            mode_tag = "Always on" if self.chat_pinned else "Auto-off"
+            sub = f"{self.chat_model} · {mode_tag}"
 
         right_btns = []
         if len(self.chat_models) > 1:
+            try:
+                idx = self.chat_models.index(self.chat_model)
+            except ValueError:
+                idx = 0
+            next_model = self.chat_models[(idx + 1) % len(self.chat_models)]
             switch_btn = Gtk.Button(label="󰚩 Switch")
             switch_btn.add_css_class("hud-icon-btn")
             switch_btn.add_css_class("compact")
+            switch_btn.set_tooltip_text(f"{idx + 1}/{len(self.chat_models)} · Next: {next_model}")
             switch_btn.set_sensitive(not self.chat_streaming)
             switch_btn.connect("clicked", lambda _b: self._cycle_chat_model())
+            self.chat_switch_btn = switch_btn
             right_btns.append(switch_btn)
+
+        if self.chat_service_up or self.chat_starting:
+            pin_btn = Gtk.Button(label="󰐃 Keep On")
+            pin_btn.add_css_class("hud-icon-btn")
+            pin_btn.add_css_class("compact")
+            if self.chat_pinned:
+                pin_btn.add_css_class("active")
+            pin_btn.connect("clicked", lambda _b: self._toggle_chat_pin())
+            self.chat_pin_btn = pin_btn
+            right_btns.append(pin_btn)
 
         clear_btn = Gtk.Button(label="󰃢")
         clear_btn.add_css_class("hud-icon-btn")
@@ -2119,42 +2602,33 @@ class HudMenu:
         refresh_btn.add_css_class("hud-icon-btn")
         refresh_btn.set_sensitive(not self.chat_streaming and not self.busy)
         refresh_btn.connect("clicked", lambda _b: self._refresh_chat_models())
+        self.chat_refresh_btn = refresh_btn
         right_btns.append(refresh_btn)
 
         self.card.append(self._build_header("ASK OLLAMA", sub, tuple(right_btns)))
 
         transcript = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        transcript.add_css_class("hud-chat-list")
+        show_start_btn = not self.chat_service_up and (
+            self.chat_auto_start_denied
+            or getattr(self, "_manual_starting", False)
+            or (self.chat_service_checked and not self.chat_starting)
+        )
         if not self.chat_messages:
-            if self.chat_service_checked and not self.chat_service_up:
-                off_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-                off_lbl = Gtk.Label(label="Ollama service is off")
-                off_lbl.add_css_class("hud-chat-hint")
-                off_lbl.set_xalign(0.0)
-                off_box.append(off_lbl)
-
-                start_btn = Gtk.Button(label="Start Ollama")
-                start_btn.add_css_class("hud-submit")
-                start_btn.set_halign(Gtk.Align.START)
-                start_btn.set_sensitive(not self.busy)
-                start_btn.connect("clicked", lambda _b: self._start_ollama_service())
-                off_box.append(start_btn)
-                transcript.append(off_box)
+            if show_start_btn:
+                transcript.append(self._build_ollama_start_box(horizontal=False))
+            elif self.chat_starting:
+                transcript.append(
+                    self._make_chat_label("Starting Ollama · Type a prompt and press Enter", "hud-chat-hint")
+                )
             elif self.chat_service_checked and not self.chat_models:
-                empty_lbl = Gtk.Label(label="No models installed (run: ollama pull <model>)")
-                empty_lbl.add_css_class("hud-chat-hint")
-                empty_lbl.set_wrap(True)
-                empty_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                empty_lbl.set_max_width_chars(52)
-                empty_lbl.set_xalign(0.0)
-                transcript.append(empty_lbl)
+                transcript.append(
+                    self._make_chat_label("No models installed (run: ollama pull <model>)", "hud-chat-hint")
+                )
             else:
-                hint_lbl = Gtk.Label(label="Ask anything · Enter to send · Esc to close")
-                hint_lbl.add_css_class("hud-chat-hint")
-                hint_lbl.set_wrap(True)
-                hint_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                hint_lbl.set_max_width_chars(52)
-                hint_lbl.set_xalign(0.0)
-                transcript.append(hint_lbl)
+                transcript.append(
+                    self._make_chat_label("Ask anything · Enter to send · Esc to close", "hud-chat-hint")
+                )
         else:
             last_idx = len(self.chat_messages) - 1
             for idx, msg in enumerate(self.chat_messages):
@@ -2165,14 +2639,7 @@ class HudMenu:
                     role_lbl.add_css_class("hud-chat-role")
                     role_lbl.set_xalign(0.0)
                     turn.append(role_lbl)
-
-                    body_lbl = Gtk.Label(label=msg["content"])
-                    body_lbl.add_css_class("hud-chat-user")
-                    body_lbl.set_wrap(True)
-                    body_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                    body_lbl.set_max_width_chars(54)
-                    body_lbl.set_xalign(0.0)
-                    turn.append(body_lbl)
+                    turn.append(self._make_chat_label(msg["content"], "hud-chat-user", selectable=True))
                     transcript.append(turn)
                 else:
                     bubble = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -2192,45 +2659,29 @@ class HudMenu:
                     copy_btn.add_css_class("hud-icon-btn")
                     copy_btn.add_css_class("compact")
                     copy_btn.set_sensitive(bool(msg["content"]))
-                    copy_btn.connect("clicked", lambda _b, t=msg["content"]: self._copy_chat_text(t))
+                    copy_btn.connect("clicked", lambda _b, m=msg: self._copy_chat_text(m["content"]))
                     top_row.append(copy_btn)
                     bubble.append(top_row)
 
-                    body_lbl = Gtk.Label(label=msg["content"])
-                    body_lbl.add_css_class("hud-chat-body")
-                    body_lbl.set_wrap(True)
-                    body_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                    body_lbl.set_max_width_chars(54)
-                    body_lbl.set_xalign(0.0)
+                    body_lbl = self._make_chat_label(msg["content"], "hud-chat-body", selectable=True)
                     bubble.append(body_lbl)
 
                     if is_active:
                         self.chat_active_label = body_lbl
                         self.chat_active_role_label = role_lbl
+                        self.chat_active_copy_btn = copy_btn
 
                     transcript.append(bubble)
 
-        scroll = self._make_scroll(transcript, max_height=380)
+        scroll = self._make_scroll(transcript, max_height=CHAT_SCROLL_HEIGHT)
         scroll.set_propagate_natural_width(False)
-        scroll.set_max_content_width(460)
+        scroll.set_max_content_width(CHAT_SCROLL_WIDTH)
         self.chat_scroll = scroll
         self._attach_chat_scroll(scroll)
         self.card.append(scroll)
 
-        if self.chat_messages and self.chat_service_checked and not self.chat_service_up:
-            off_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            off_row.add_css_class("hud-chat-input")
-            off_lbl = Gtk.Label(label="Ollama service is off")
-            off_lbl.add_css_class("hud-sub")
-            off_lbl.set_xalign(0.0)
-            off_lbl.set_hexpand(True)
-            off_row.append(off_lbl)
-            start_btn = Gtk.Button(label="Start Ollama")
-            start_btn.add_css_class("hud-submit")
-            start_btn.set_sensitive(not self.busy)
-            start_btn.connect("clicked", lambda _b: self._start_ollama_service())
-            off_row.append(start_btn)
-            self.card.append(off_row)
+        if self.chat_messages and show_start_btn:
+            self.card.append(self._build_ollama_start_box(horizontal=True))
 
         input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         input_row.add_css_class("hud-chat-input")
@@ -2246,15 +2697,16 @@ class HudMenu:
         self.chat_entry = entry
         input_row.append(entry)
 
-        if self.chat_streaming:
-            action_btn = Gtk.Button(label="Stop")
-            action_btn.add_css_class("hud-submit")
-            action_btn.connect("clicked", lambda _b: self._cancel_chat_stream(preserve_partial=True))
-        else:
-            action_btn = Gtk.Button(label="Send")
-            action_btn.add_css_class("hud-submit")
-            action_btn.set_sensitive(self.chat_service_up and bool(self.chat_models))
-            action_btn.connect("clicked", lambda _b: self._send_chat_prompt())
+        action_btn = Gtk.Button(label="Stop" if self.chat_streaming else "Send")
+        action_btn.add_css_class("hud-submit")
+        if not self.chat_streaming:
+            no_models = self.chat_service_up and not self.chat_models
+            action_btn.set_sensitive(not no_models)
+        action_btn.connect(
+            "clicked",
+            lambda _b: self._cancel_chat_stream(preserve_partial=True) if self.chat_streaming else self._send_chat_prompt(),
+        )
+        self.chat_action_btn = action_btn
         input_row.append(action_btn)
 
         self.card.append(input_row)
@@ -2271,7 +2723,9 @@ class HudMenu:
         if builder is None:
             return
 
-        if self.chat_streaming or self.chat_cancel_event is not None or self.chat_response_stream is not None:
+        if self.active_view == "chat" and view != "chat":
+            self._leave_chat_view()
+        elif self.chat_streaming or self.chat_cancel_event is not None or self.chat_response_stream is not None:
             self._cancel_chat_stream(preserve_partial=True, rerender=False)
         was_visible = self.visible
         self.active_view = view
@@ -2284,8 +2738,15 @@ class HudMenu:
         self.chat_follow_bottom = True
         self._chat_saved_scroll = None
         self._chat_programmatic_scroll = False
+        self._cancel_chat_scroll_idle()
         self.chat_active_label = None
         self.chat_active_role_label = None
+        self.chat_active_copy_btn = None
+        self.chat_action_btn = None
+        self.chat_switch_btn = None
+        self.chat_refresh_btn = None
+        self.chat_pin_btn = None
+        self.chat_start_btn = None
         self.card.remove_css_class("wide")
         self.card.remove_css_class("chat")
         self._waybar_open = self._is_waybar_open()
@@ -2324,7 +2785,9 @@ class HudMenu:
             pass
 
     def hide(self):
-        if self.chat_streaming or self.chat_cancel_event is not None or self.chat_response_stream is not None:
+        if self.active_view == "chat" or self._ollama_desired_active:
+            self._leave_chat_view()
+        elif self.chat_streaming or self.chat_cancel_event is not None or self.chat_response_stream is not None:
             self._cancel_chat_stream(preserve_partial=True, rerender=False)
         self._cancel_exit_timer()
         for tid in self._slider_timers.values():
@@ -2341,8 +2804,15 @@ class HudMenu:
         self.chat_follow_bottom = True
         self._chat_saved_scroll = None
         self._chat_programmatic_scroll = False
+        self._cancel_chat_scroll_idle()
         self.chat_active_label = None
         self.chat_active_role_label = None
+        self.chat_active_copy_btn = None
+        self.chat_action_btn = None
+        self.chat_switch_btn = None
+        self.chat_refresh_btn = None
+        self.chat_pin_btn = None
+        self.chat_start_btn = None
         self.window.set_visible(False)
         self.backdrop.set_visible(False)
 

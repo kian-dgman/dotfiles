@@ -47,3 +47,11 @@ Existing target files/directories are backed up with a `.bak.<timestamp>` suffix
 * **GPU env vars:** `arch/hypr/hyprland.lua` auto-enables `LIBVA_DRIVER_NAME=nvidia` and `__GLX_VENDOR_LIBRARY_NAME=nvidia` only when `/proc/driver/nvidia/version` exists.
 * **Backlight:** `arch/swaync/config.json` uses `nvidia_wmi_ec_backlight` (check `ls /sys/class/backlight` for your laptop, e.g. `intel_backlight` or `amdgpu_bl0`).
 * **Generated monitor config:** `arch/hypr/monitors.lua` is git-ignored because `monitor_switch.py` regenerates it on display changes.
+* **Passwordless Ollama HUD auto-lifecycle (optional):** To allow `Super+A` (`hud_menu.py`) to auto-start and auto-stop `ollama.service` via `systemctl --no-ask-password` without polkit prompts, add `/etc/polkit-1/rules.d/50-ollama.rules`:
+  ```js
+  polkit.addRule(function(action, subject) {
+      if (action.id == "org.freedesktop.systemd1.manage-units" &&
+          action.lookup("unit") == "ollama.service" && subject.isInGroup("wheel"))
+          return polkit.Result.YES;
+  });
+  ```

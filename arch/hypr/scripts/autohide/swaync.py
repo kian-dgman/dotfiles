@@ -76,12 +76,34 @@ def _get_active_power_profile():
         return None
 
 
+def _trigger_sync_profile():
+    global _LAST_PROFILE
+    profile = _get_active_power_profile()
+    if profile:
+        _LAST_PROFILE = profile
+    subprocess.Popen(
+        [_SYNC_SCRIPT, "sync-profile"],
+        env=wayland_env(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+    )
+
+
 def _sync_profile_if_changed():
     global _LAST_PROFILE
     profile = _get_active_power_profile()
     if profile and profile != _LAST_PROFILE:
         _LAST_PROFILE = profile
-        subprocess.Popen([_SYNC_SCRIPT, "sync-profile"], env=wayland_env())
+        subprocess.Popen(
+            [_SYNC_SCRIPT, "sync-profile"],
+            env=wayland_env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
 
 
 def _is_overlay_blocking():
@@ -159,12 +181,13 @@ def main():
     last_swaync_close = 0.0
     swaync_armed = True
     last_open_check = 0.0
+    was_panel_open = False
     edge_enter_time = None
     exit_enter_time = None
 
     monitors = get_monitor_bounds()
     last_mon_check = time.monotonic()
-    _sync_profile_if_changed()
+    _trigger_sync_profile()
 
     while True:
         now = time.monotonic()
@@ -198,12 +221,25 @@ def main():
             panel_open = is_swaync_panel_open()
             if panel_open:
                 swaync_seen_open = True
-                _sync_profile_if_changed()
+                if not was_panel_open:
+                    was_panel_open = True
+                    _trigger_sync_profile()
+                else:
+                    _sync_profile_if_changed()
             elif swaync_seen_open or (now - swaync_open_time > OPEN_TIMEOUT):
                 swaync_opened_by_hover = False
                 swaync_seen_open = False
+                was_panel_open = False
                 last_swaync_close = now
                 exit_enter_time = None
+        elif not swaync_opened_by_hover and (now - last_open_check > 0.2):
+            last_open_check = now
+            panel_open = is_swaync_panel_open()
+            if panel_open and not was_panel_open:
+                was_panel_open = True
+                _trigger_sync_profile()
+            elif not panel_open:
+                was_panel_open = False
 
         if not swaync_opened_by_hover and rel_x < mon["w"] - DWELL_CANCEL_X:
             swaync_armed = True
@@ -226,17 +262,19 @@ def main():
                         if set_swaync_visible(True):
                             swaync_opened_by_hover = True
                             swaync_seen_open = False
+                            was_panel_open = True
                             swaync_open_time = now
                             last_open_check = now
                             swaync_armed = False
                             edge_enter_time = None
-                            _sync_profile_if_changed()
+                            _trigger_sync_profile()
         elif swaync_opened_by_hover:
             edge_enter_time = None
             if _is_overlay_blocking():
                 set_swaync_visible(False)
                 swaync_opened_by_hover = False
                 swaync_seen_open = False
+                was_panel_open = False
                 last_swaync_close = now
                 exit_enter_time = None
             elif swaync_seen_open and (rel_x < mon["w"] - SWAYNC_WIDTH or rel_y <= TOP_BAR_TRIGGER) and (now - swaync_open_time > 0.2):
@@ -246,6 +284,7 @@ def main():
                     set_swaync_visible(False)
                     swaync_opened_by_hover = False
                     swaync_seen_open = False
+                    was_panel_open = False
                     last_swaync_close = now
                     exit_enter_time = None
             else:

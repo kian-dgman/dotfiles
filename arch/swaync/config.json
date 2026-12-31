@@ -40,6 +40,7 @@
     "volume",
     "backlight",
     "buttons-grid",
+    "buttons-grid#display",
     "buttons-grid#profile"
   ],
   "widget-config": {
@@ -73,7 +74,7 @@
       "min": 0
     },
     "buttons-grid": {
-      "buttons-per-row": 5,
+      "buttons-per-row": 4,
       "actions": [
         {
           "label": "󰖩",
@@ -90,15 +91,8 @@
           "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh bt-status"
         },
         {
-          "label": "󰍹",
-          "command": "$HOME/.config/hypr/scripts/hud_menu.py --show display"
-        },
-        {
-          "label": "󰍬",
-          "type": "toggle",
-          "active": true,
-          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-toggle",
-          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-status"
+          "label": "󰚩",
+          "command": "$HOME/.config/hypr/scripts/hud_menu.py --show chat"
         },
         {
           "label": "󰅶",
@@ -108,19 +102,11 @@
           "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh caffeine-status"
         },
         {
-          "label": "󰚩",
+          "label": "󰍬",
           "type": "toggle",
-          "active": false,
-          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh ollama-toggle",
-          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh ollama-status"
-        },
-        {
-          "label": "󰭹",
-          "command": "$HOME/.config/hypr/scripts/hud_menu.py --show chat"
-        },
-        {
-          "label": "󰄀",
-          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh screenshot-cc"
+          "active": true,
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-status"
         },
         {
           "label": "󰑊",
@@ -130,8 +116,33 @@
           "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh rec-status"
         },
         {
+          "label": "󰄀",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh screenshot-cc"
+        },
+        {
           "label": "󰅌",
           "command": "$HOME/.config/hypr/scripts/swaync_actions.sh clipboard"
+        }
+      ]
+    },
+    "buttons-grid#display": {
+      "buttons-per-row": 4,
+      "actions": [
+        {
+          "label": "󰍹 External",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-display external"
+        },
+        {
+          "label": "󰍺 Extend",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-display extend"
+        },
+        {
+          "label": "󰄘 Mirror",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-display mirror"
+        },
+        {
+          "label": "󰌢 Laptop",
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh set-display laptop"
         }
       ]
     },
