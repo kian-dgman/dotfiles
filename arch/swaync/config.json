@@ -73,7 +73,7 @@
       "min": 0
     },
     "buttons-grid": {
-      "buttons-per-row": 4,
+      "buttons-per-row": 5,
       "actions": [
         {
           "label": "󰖩",
@@ -90,6 +90,17 @@
           "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh bt-status"
         },
         {
+          "label": "󰍹",
+          "command": "$HOME/.config/hypr/scripts/hud_menu.py --show display"
+        },
+        {
+          "label": "󰍬",
+          "type": "toggle",
+          "active": true,
+          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-toggle",
+          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-status"
+        },
+        {
           "label": "󰅶",
           "type": "toggle",
           "active": false,
@@ -104,6 +115,10 @@
           "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh ollama-status"
         },
         {
+          "label": "󰭹",
+          "command": "$HOME/.config/hypr/scripts/hud_menu.py --show chat"
+        },
+        {
           "label": "󰄀",
           "command": "$HOME/.config/hypr/scripts/swaync_actions.sh screenshot-cc"
         },
@@ -113,13 +128,6 @@
           "active": false,
           "command": "$HOME/.config/hypr/scripts/swaync_actions.sh rec-toggle --cc",
           "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh rec-status"
-        },
-        {
-          "label": "󰍬",
-          "type": "toggle",
-          "active": true,
-          "command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-toggle",
-          "update-command": "$HOME/.config/hypr/scripts/swaync_actions.sh mic-status"
         },
         {
           "label": "󰅌",

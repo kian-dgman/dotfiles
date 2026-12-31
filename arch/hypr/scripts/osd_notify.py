@@ -20,7 +20,7 @@ UID = os.getuid()
 LOCK_PATH = f"/tmp/hypr-hw-osd-{UID}.lock"
 SOCK_PATH = f"/tmp/hypr-hw-osd-{UID}.sock"
 HIDE_DELAY_MS = 1000
-TOP_MARGIN = 40
+TOP_MARGIN = 12
 
 OSD_CSS = """
 window.hw-osd-window,

@@ -62,7 +62,7 @@ def main():
 
         if rel_x <= LEFT_THRESHOLD and rel_y > BAR_HEIGHT:
             exit_enter_time = None
-            if is_fullscreen():
+            if is_fullscreen() or is_layer_open("hud-menu"):
                 edge_enter_time = None
             elif not rofi_running and rofi_armed and (now - last_rofi_close > 0.3):
                 if edge_enter_time is None:

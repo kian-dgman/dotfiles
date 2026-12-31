@@ -35,6 +35,7 @@ local waybar = "bash -c 'pkill waybar || (cd \"$HOME\" && waybar &)'"
 local swaync = "swaync-client -t -sw"
 local powerMenu = os.getenv("HOME") .. "/.config/hypr/scripts/hud_menu.py --show power"
 local displayMenu = os.getenv("HOME") .. "/.config/hypr/scripts/hud_menu.py --show display"
+local chatMenu = os.getenv("HOME") .. "/.config/hypr/scripts/hud_menu.py --show chat"
 local monitorSwitch = os.getenv("HOME") .. "/.config/hypr/scripts/monitor_switch.py"
 local lockScreen = "loginctl lock-session"
 local actions = os.getenv("HOME") .. "/.config/hypr/scripts/swaync_actions.sh"
@@ -260,6 +261,7 @@ hl.bind(mainMod .. " + D", hl.dsp.exec_cmd(menu))
 hl.bind(mainMod .. " + M", hl.dsp.exec_cmd(swaync))
 hl.bind(mainMod .. " + N", hl.dsp.exec_cmd(waybar))
 hl.bind(mainMod .. " + P", hl.dsp.exec_cmd(displayMenu))
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd(chatMenu))
 hl.bind(mainMod .. " + SHIFT + P", hl.dsp.window.pseudo()) -- dwindle
 hl.bind("XF86Display", hl.dsp.exec_cmd(displayMenu), { locked = false })
 hl.bind(mainMod .. " + J", hl.dsp.layout("togglesplit")) -- dwindle

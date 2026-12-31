@@ -94,13 +94,13 @@ class WaybarAutohide:
             if not self.armed or (now - self.last_close <= CLOSE_COOLDOWN):
                 self.edge_enter_time = None
             elif rel_y <= TOP_THRESHOLD:
-                if is_fullscreen():
+                if is_fullscreen() or is_layer_open("hud-menu") or is_layer_open("rofi"):
                     self.edge_enter_time = None
                 elif self.edge_enter_time is None:
                     self.edge_enter_time = now
             elif rel_y > DWELL_CANCEL_Y:
                 self.edge_enter_time = None
-            elif self.edge_enter_time is not None and is_fullscreen():
+            elif self.edge_enter_time is not None and (is_fullscreen() or is_layer_open("hud-menu") or is_layer_open("rofi")):
                 self.edge_enter_time = None
 
             if self.edge_enter_time is not None and now - self.edge_enter_time >= DWELL_TIME:

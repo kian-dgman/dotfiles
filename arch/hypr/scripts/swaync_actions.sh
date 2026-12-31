@@ -1,5 +1,28 @@
 #!/usr/bin/env bash
 
+CAFFEINE_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/hypr-caffeine-${UID}.pid"
+
+caffeine_pid() {
+    local pid
+    [ -r "$CAFFEINE_PID_FILE" ] || return 1
+    pid=$(cat "$CAFFEINE_PID_FILE" 2>/dev/null || true)
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    grep -qa "systemd-inhibit" "/proc/$pid/cmdline" 2>/dev/null || return 1
+    printf '%s\n' "$pid"
+}
+
+wait_swaync_closed() {
+    swaync-client -cp -sw >/dev/null 2>&1 || true
+    local i
+    for ((i = 0; i < 25; i++)); do
+        if ! hyprctl layers 2>/dev/null | grep -q "swaync-control-center"; then
+            break
+        fi
+        sleep 0.02
+    done
+}
+
 sync_profile_css() {
     local active idx css_file css tmp
     css_file="$HOME/.config/swaync/profile-active.css"
@@ -58,13 +81,20 @@ case "$1" in
         [ "$SWAYNC_TOGGLE_STATE" = "true" ] && pactl set-source-mute @DEFAULT_SOURCE@ 0 || pactl set-source-mute @DEFAULT_SOURCE@ 1
         ;;
     caffeine-status)
-        pgrep -x hypridle >/dev/null && echo false || echo true
+        caffeine_pid >/dev/null && echo true || echo false
         ;;
     caffeine-toggle)
         if [ "$SWAYNC_TOGGLE_STATE" = "true" ]; then
-            pkill -x hypridle || true
+            if ! caffeine_pid >/dev/null; then
+                nohup systemd-inhibit --what=idle --who=caffeine --why="Awake mode" --mode=block sleep infinity </dev/null >/dev/null 2>&1 &
+                printf '%s\n' "$!" > "$CAFFEINE_PID_FILE"
+            fi
         else
-            pgrep -x hypridle >/dev/null || setsid -f hypridle </dev/null >/dev/null 2>&1
+            if pid=$(caffeine_pid); then
+                pkill -P "$pid" 2>/dev/null || true
+                kill "$pid" 2>/dev/null || true
+            fi
+            rm -f "$CAFFEINE_PID_FILE"
         fi
         ;;
     sync-profile)
@@ -97,8 +127,7 @@ case "$1" in
         take_screenshot 1
         ;;
     screenshot-cc)
-        swaync-client -cp -sw
-        sleep 0.15
+        wait_swaync_closed
         take_screenshot 1
         ;;
     rec-status)
@@ -115,8 +144,7 @@ case "$1" in
             exit 1
         fi
         if [ "$2" = "--cc" ]; then
-            swaync-client -cp -sw
-            sleep 0.15
+            wait_swaync_closed
         fi
         geom=$(slurp -d) || exit 0
         [ -z "$geom" ] && exit 0
@@ -126,7 +154,8 @@ case "$1" in
         notify-send -u low -t 2500 "Recording Started" "$out"
         ;;
     clipboard)
-        swaync-client -cp -sw >/dev/null 2>&1 || true
+        wait_swaync_closed
+        pkill -INT -x rofi >/dev/null 2>&1 || true
         if ! command -v cliphist >/dev/null; then
             notify-send -u critical -t 4000 "Clipboard History" "Install cliphist: sudo pacman -S cliphist"
             exit 1
