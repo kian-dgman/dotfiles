@@ -247,6 +247,15 @@ blankwindow,
   margin-right: 8px;
 }
 
+.widget-volume button {
+  margin-left: 8px;
+}
+
+.widget-volume button label {
+  min-width: 0;
+  margin-right: 0;
+}
+
 .widget-volume scale,
 .widget-backlight scale,
 .widget-slider scale {

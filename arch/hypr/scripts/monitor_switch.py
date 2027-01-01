@@ -8,6 +8,7 @@ import glob
 import json
 import os
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -28,6 +29,8 @@ MONITOR_CACHE_FILE = os.path.join(NWG_DIR, "monitors_cache.json")
 TOPOLOGY_PROFILES_FILE = os.path.join(NWG_DIR, "topology_profiles.json")
 
 LID_STATE_GLOB = "/proc/acpi/button/lid/*/state"
+BACKLIGHT_GLOB = "/sys/class/backlight/*/brightness"
+KBD_BACKLIGHT_BRIGHTNESS = "/sys/class/leds/platform::kbd_backlight/brightness"
 VALID_MODES = ("external", "extend", "mirror", "laptop")
 COLOR_MODES = ("auto", "wide", "edid", "hdr", "hdredid")
 SUSPEND_COOLDOWN_SECS = 5.0
@@ -160,10 +163,73 @@ def run_hyprctl(args):
             text=True,
             timeout=5,
         )
-        return res.returncode == 0, res.stdout.strip()
+        out = res.stdout.strip()
+        ok = res.returncode == 0 and out != "unknown request" and not out.startswith("error:")
+        return ok, out
     except Exception as e:
         print(f"[monitor_switch] hyprctl {args} failed: {e}", file=sys.stderr)
         return False, ""
+
+
+def _lua_escape(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def format_lua_monitor_call(spec, single_line=False):
+    name = _lua_escape(spec["name"])
+    props = [f'output = "{name}"']
+    if not spec.get("active", True):
+        props.append("disabled = true")
+    else:
+        w = spec.get("physical_width", 0)
+        h = spec.get("physical_height", 0)
+        r = spec.get("refresh", 60.0)
+        mode = f"{w}x{h}@{r}" if w and h else "preferred"
+        pos = f"{spec.get('x', 0)}x{spec.get('y', 0)}"
+        scale = spec.get("scale", "auto")
+        scale_lua = f'"{_lua_escape(scale)}"' if isinstance(scale, str) else f"{scale}"
+
+        props.extend([
+            f'mode = "{mode}"',
+            f'position = "{pos}"',
+            f"scale = {scale_lua}",
+        ])
+
+        if spec.get("mirror"):
+            props.append(f'mirror = "{_lua_escape(spec["mirror"])}"')
+
+        color_mode = spec.get("color_mode") or ""
+        hdr = color_mode in ("hdr", "hdredid")
+        if spec.get("ten_bit") or hdr:
+            props.append("bitdepth = 10")
+
+        if color_mode:
+            props.append(f'cm = "{_lua_escape(color_mode)}"')
+            if hdr:
+                if spec.get("sdr_brightness", 1.0) != 1.0:
+                    props.append(f"sdrbrightness = {spec['sdr_brightness']}")
+                if spec.get("sdr_saturation", 1.0) != 1.0:
+                    props.append(f"sdrsaturation = {spec['sdr_saturation']}")
+
+        vrr = 1 if spec.get("adaptive_sync") else 0
+        props.append(f"vrr = {vrr}")
+
+        t_code = TRANSFORMS_STR_TO_INT.get(spec.get("transform", "normal"), 0)
+        if t_code:
+            props.append(f"transform = {t_code}")
+
+    if single_line:
+        return "hl.monitor({ " + ", ".join(props) + " })"
+    return "hl.monitor({\n" + ",\n".join(f"    {p}" for p in props) + "\n})"
+
+
+def apply_monitor_spec(spec):
+    return run_hyprctl(["eval", format_lua_monitor_call(spec, single_line=True)])
+
+
+def apply_dpms(action, monitor_name):
+    expr = f'hl.dsp.dpms({{action = "{_lua_escape(action)}", monitor = "{_lua_escape(monitor_name)}"}})'
+    return run_hyprctl(["dispatch", expr])
 
 
 def get_monitors_all():
@@ -428,44 +494,6 @@ def build_target_specs(monitors, mode, topo_entry=None):
     return target_specs
 
 
-def format_hyprctl_monitor_rule(spec):
-    name = spec["name"]
-    if not spec.get("active", True):
-        return f"{name},disable"
-
-    w = spec.get("physical_width", 0)
-    h = spec.get("physical_height", 0)
-    r = spec.get("refresh", 60.0)
-    mode = f"{w}x{h}@{r}" if w and h else "preferred"
-    pos = f"{spec.get('x', 0)}x{spec.get('y', 0)}"
-    scale = spec.get("scale", "auto")
-
-    parts = [name, mode, pos, str(scale)]
-    if spec.get("mirror"):
-        parts.extend(["mirror", str(spec["mirror"])])
-
-    color_mode = spec.get("color_mode") or ""
-    hdr = color_mode in ("hdr", "hdredid")
-    if spec.get("ten_bit") or hdr:
-        parts.extend(["bitdepth", "10"])
-    if color_mode:
-        parts.extend(["cm", color_mode])
-        if hdr:
-            if spec.get("sdr_brightness", 1.0) != 1.0:
-                parts.extend(["sdrbrightness", str(spec["sdr_brightness"])])
-            if spec.get("sdr_saturation", 1.0) != 1.0:
-                parts.extend(["sdrsaturation", str(spec["sdr_saturation"])])
-
-    vrr = "1" if spec.get("adaptive_sync") else "0"
-    parts.extend(["vrr", vrr])
-
-    t_code = TRANSFORMS_STR_TO_INT.get(spec.get("transform", "normal"), 0)
-    if t_code:
-        parts.extend(["transform", str(t_code)])
-
-    return ",".join(parts)
-
-
 def write_monitors_files(specs, profile_name):
     """Write monitors.lua (and monitors.conf if it exists) in nwg-displays format."""
     now = datetime.datetime.now()
@@ -475,9 +503,7 @@ def write_monitors_files(specs, profile_name):
 
     for d in specs:
         name = d["name"]
-        lua_props = [f'    output = "{name}"']
         if not d.get("active", True):
-            lua_props.append("    disabled = true")
             conf_lines.append(f"monitor={name},disable")
         else:
             w = d.get("physical_width", 0)
@@ -486,49 +512,35 @@ def write_monitors_files(specs, profile_name):
             mode = f"{w}x{h}@{r}" if w and h else "preferred"
             pos = f"{d.get('x', 0)}x{d.get('y', 0)}"
             scale = d.get("scale", "auto")
-            scale_lua = f'"{scale}"' if isinstance(scale, str) else f"{scale}"
-
-            lua_props.extend([
-                f'    mode = "{mode}"',
-                f'    position = "{pos}"',
-                f"    scale = {scale_lua}",
-            ])
             conf_line = f"monitor={name},{mode},{pos},{scale}"
 
             if d.get("mirror"):
-                lua_props.append(f'    mirror = "{d["mirror"]}"')
                 conf_line += f",mirror,{d['mirror']}"
 
             color_mode = d.get("color_mode") or ""
             hdr = color_mode in ("hdr", "hdredid")
             if d.get("ten_bit") or hdr:
-                lua_props.append("    bitdepth = 10")
                 conf_line += ",bitdepth,10"
 
             if color_mode:
-                lua_props.append(f'    cm = "{color_mode}"')
                 conf_line += f",cm,{color_mode}"
                 if hdr:
                     sb = d.get("sdr_brightness", 1.0)
                     ss = d.get("sdr_saturation", 1.0)
                     if sb != 1.0:
-                        lua_props.append(f"    sdrbrightness = {sb}")
                         conf_line += f",sdrbrightness,{sb}"
                     if ss != 1.0:
-                        lua_props.append(f"    sdrsaturation = {ss}")
                         conf_line += f",sdrsaturation,{ss}"
 
             vrr = 1 if d.get("adaptive_sync") else 0
-            lua_props.append(f"    vrr = {vrr}")
             conf_line += f",vrr,{vrr}"
             conf_lines.append(conf_line)
 
             t_code = TRANSFORMS_STR_TO_INT.get(d.get("transform", "normal"), 0)
             if t_code:
-                lua_props.append(f"    transform = {t_code}")
                 conf_lines.append(f"monitor={name},transform,{t_code}")
 
-        lua_lines.append("hl.monitor({\n" + ",\n".join(lua_props) + "\n})")
+        lua_lines.append(format_lua_monitor_call(d))
 
     os.makedirs(HYPR_DIR, exist_ok=True)
     tmp_lua = f"{MONITORS_LUA}.tmp"
@@ -638,7 +650,7 @@ def update_topology_store(monitors, mode, specs, save_mode=True, save_outputs=Tr
     save_topology_store(store)
 
 
-def state_already_matches(monitors, target_specs):
+def state_already_matches(monitors, target_specs, require_dpms_on=False):
     by_name = {m["name"]: m for m in monitors}
     for spec in target_specs:
         m = by_name.get(spec["name"])
@@ -650,6 +662,8 @@ def state_already_matches(monitors, target_specs):
             return False
         if not want_active:
             continue
+        if require_dpms_on and not bool(m.get("dpmsStatus", True)):
+            return False
 
         want_mirror = str(spec.get("mirror") or "")
         if want_mirror == "none":
@@ -748,14 +762,19 @@ def trigger_lid_suspend():
     )
 
 
-def sync_monitors(dry_run=False, force_modeset=False):
+def sync_monitors(dry_run=False, force_modeset=False, require_dpms_on=False):
     ensure_default_profiles()
     lock_fd = None if dry_run else _acquire_sync_lock()
     try:
         monitors = get_monitors_all()
         if not monitors:
             return
-        _sync_monitors_impl(monitors, dry_run=dry_run, force_modeset=force_modeset)
+        _sync_monitors_impl(
+            monitors,
+            dry_run=dry_run,
+            force_modeset=force_modeset,
+            require_dpms_on=require_dpms_on,
+        )
     finally:
         _release_sync_lock(lock_fd)
 
@@ -769,17 +788,15 @@ def _apply_target_specs(target_specs, monitors):
 
     # Enable primary outputs before mirror outputs and before disabling internal panel.
     for spec in primary_specs + mirror_specs:
-        rule = format_hyprctl_monitor_rule(spec)
-        run_hyprctl(["keyword", "monitor", rule])
-        run_hyprctl(["dispatch", "dpms", "on", spec["name"]])
+        apply_monitor_spec(spec)
+        apply_dpms("on", spec["name"])
 
     if disabled_specs and enabled_specs:
         time.sleep(0.1)
 
     for spec in disabled_specs:
-        run_hyprctl(["dispatch", "dpms", "off", spec["name"]])
-        rule = format_hyprctl_monitor_rule(spec)
-        run_hyprctl(["keyword", "monitor", rule])
+        apply_dpms("off", spec["name"])
+        apply_monitor_spec(spec)
 
     updated_monitors = {m["name"]: m for m in get_monitors_all()}
     for spec in target_specs:
@@ -808,7 +825,14 @@ def _notify_swaync_sync():
         pass
 
 
-def _sync_monitors_impl(monitors, dry_run=False, force_modeset=False, mode_override=None, persist_mode=False):
+def _sync_monitors_impl(
+    monitors,
+    dry_run=False,
+    force_modeset=False,
+    mode_override=None,
+    persist_mode=False,
+    require_dpms_on=False,
+):
     ext_mons = [m for m in monitors if not is_laptop_output(m.get("name", ""))]
     lid_closed = is_lid_closed()
 
@@ -832,7 +856,7 @@ def _sync_monitors_impl(monitors, dry_run=False, force_modeset=False, mode_overr
     effective_mode = "external" if (ext_mons and lid_closed) else saved_mode
 
     target_specs = build_target_specs(monitors, effective_mode, topo_entry=topo_entry)
-    already_ok = state_already_matches(monitors, target_specs)
+    already_ok = state_already_matches(monitors, target_specs, require_dpms_on=require_dpms_on)
 
     if dry_run:
         print(json.dumps({
@@ -977,14 +1001,21 @@ def dpms_off_active():
     """Turn DPMS off only on currently active monitors."""
     for m in get_monitors_all():
         if not m.get("disabled", False):
-            run_hyprctl(["dispatch", "dpms", "off", m["name"]])
+            apply_dpms("off", m["name"])
+
+
+def dpms_on_active():
+    """Restore DPMS and mode only when an active monitor has DPMS off."""
+    monitors = get_monitors_all()
+    if any(not m.get("disabled", False) and not bool(m.get("dpmsStatus", True)) for m in monitors):
+        _recover_wake()
 
 
 def before_sleep():
     """Ensure active monitor DPMS is on before s2idle so amdgpu wakes cleanly."""
     for m in get_monitors_all():
         if not m.get("disabled", False) and not m.get("dpmsStatus", True):
-            run_hyprctl(["dispatch", "dpms", "on", m["name"]])
+            apply_dpms("on", m["name"])
 
 
 def signal_daemon_wake():
@@ -999,14 +1030,62 @@ def signal_daemon_wake():
         return False
 
 
+def _read_sysfs_int(path):
+    try:
+        with open(path, "r") as f:
+            return int(f.read().strip())
+    except Exception:
+        return None
+
+
+def _run_brightnessctl(args):
+    try:
+        subprocess.run(
+            ["brightnessctl", "-q"] + args,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except Exception:
+        pass
+
+
+def ensure_visible_brightness(restore_kbd=False):
+    """Restore panel backlight (and optionally kbd backlight) if left dimmed at 0/1."""
+    if not shutil.which("brightnessctl"):
+        return
+    bl_paths = sorted(glob.glob(BACKLIGHT_GLOB))
+    if not bl_paths:
+        return
+    bl_path = bl_paths[0]
+    val = _read_sysfs_int(bl_path)
+    if val is None or val > 1:
+        return
+
+    bl_dev = os.path.basename(os.path.dirname(bl_path))
+    _run_brightnessctl(["-d", bl_dev, "-r"])
+    val = _read_sysfs_int(bl_path)
+    if val is not None and val <= 1:
+        _run_brightnessctl(["-d", bl_dev, "set", "50%"])
+
+    if restore_kbd and _read_sysfs_int(KBD_BACKLIGHT_BRIGHTNESS) == 0:
+        _run_brightnessctl(["-rd", "platform::kbd_backlight"])
+
+
+def _recover_wake():
+    sync_monitors(force_modeset=True)
+    ensure_visible_brightness(restore_kbd=True)
+
+
 def handle_wake():
-    """Re-modeset active monitor and keep disabled panel off after resume from sleep."""
+    """Re-modeset active monitor and restore brightness after resume from sleep/hibernate."""
     if signal_daemon_wake():
         return
-    sync_monitors(force_modeset=True)
+    _recover_wake()
     for delay in (1.0, 2.5):
         time.sleep(delay)
-        sync_monitors(force_modeset=True)
+        _recover_wake()
 
 
 def _first_line(path):
@@ -1203,7 +1282,8 @@ def run_daemon():
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                     s.connect(sock_path)
                     if not initial_synced:
-                        sync_monitors()
+                        sync_monitors(require_dpms_on=True)
+                        ensure_visible_brightness()
                         initial_synced = True
                     buf = ""
                     while True:
@@ -1228,13 +1308,13 @@ def run_daemon():
                             now = time.monotonic()
                             if now - last_wake_at >= WAKE_COALESCE_SECS:
                                 last_wake_at = now
-                                sync_monitors(force_modeset=True)
+                                _recover_wake()
                                 wake_deadlines = [now + 1.0, now + 2.5, now + 4.5]
 
                         now = time.monotonic()
                         while wake_deadlines and now >= wake_deadlines[0]:
                             wake_deadlines.pop(0)
-                            sync_monitors(force_modeset=True)
+                            _recover_wake()
 
                         if not readable:
                             if pending_nwg_sync_at is not None and now >= pending_nwg_sync_at:
@@ -1307,7 +1387,8 @@ def main():
     if args.dry_run:
         sync_monitors(dry_run=True)
     elif args.once:
-        sync_monitors()
+        sync_monitors(require_dpms_on=True)
+        ensure_visible_brightness()
     elif args.status:
         sys.exit(print_status())
     elif args.mode:
@@ -1319,7 +1400,7 @@ def main():
     elif args.dpms_off:
         dpms_off_active()
     elif args.dpms_on:
-        sync_monitors(force_modeset=True)
+        dpms_on_active()
     elif args.before_sleep:
         before_sleep()
     elif args.wake:

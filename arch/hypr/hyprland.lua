@@ -74,7 +74,7 @@ hl.on("hyprland.start", function()
 	hl.exec_cmd("bash -c 'command -v cliphist >/dev/null && { wl-paste --type text --watch cliphist store & wl-paste --type image --watch cliphist store & }'")
 	hl.exec_cmd(hypr_scripts .. "/session/restore.sh &")
 	hl.exec_cmd(hypr_scripts .. "/session/daemon.sh &")
-	hl.exec_cmd("batsignal -w 20 -c 8 -d 5")
+	hl.exec_cmd("batsignal -e -m 15 -w 20 -c 8 -d 5")
 end)
 
 -------------------------------
