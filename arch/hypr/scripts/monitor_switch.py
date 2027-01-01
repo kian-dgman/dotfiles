@@ -16,6 +16,12 @@ import sys
 import threading
 import time
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import audio_route
+
 HYPR_DIR = os.path.expanduser("~/.config/hypr")
 MONITORS_LUA = os.path.join(HYPR_DIR, "monitors.lua")
 MONITORS_CONF = os.path.join(HYPR_DIR, "monitors.conf")
@@ -32,6 +38,7 @@ LID_STATE_GLOB = "/proc/acpi/button/lid/*/state"
 BACKLIGHT_GLOB = "/sys/class/backlight/*/brightness"
 KBD_BACKLIGHT_BRIGHTNESS = "/sys/class/leds/platform::kbd_backlight/brightness"
 VALID_MODES = ("external", "extend", "mirror", "laptop")
+VALID_AUDIO_PREFS = ("auto", "external", "internal")
 COLOR_MODES = ("auto", "wide", "edid", "hdr", "hdredid")
 SUSPEND_COOLDOWN_SECS = 5.0
 WAKE_COALESCE_SECS = 0.8
@@ -153,6 +160,30 @@ def resolve_mode(monitors, store=None):
                 return "laptop"
             return mode
     return default_mode_for_monitors(monitors)
+
+
+def resolve_audio_preference(monitors, store=None):
+    if store is None:
+        store = load_topology_store()
+    tkey = topology_key(monitors)
+    entry = store.get("topologies", {}).get(tkey)
+    if isinstance(entry, dict):
+        pref = entry.get("audio_preference")
+        if pref in VALID_AUDIO_PREFS:
+            return pref
+    return "auto"
+
+
+def _sync_audio(monitors, mode, audio_pref, retry_hdmi_wait=0.0):
+    try:
+        audio_route.sync_audio_for_monitors(
+            monitors,
+            mode,
+            audio_preference=audio_pref,
+            retry_hdmi_wait=retry_hdmi_wait,
+        )
+    except Exception as e:
+        print(f"[monitor_switch] audio sync failed: {e}", file=sys.stderr)
 
 
 def run_hyprctl(args):
@@ -854,6 +885,7 @@ def _sync_monitors_impl(
     topo_entry = store.get("topologies", {}).get(tkey)
     saved_mode = mode_override or resolve_mode(monitors, store)
     effective_mode = "external" if (ext_mons and lid_closed) else saved_mode
+    audio_pref = resolve_audio_preference(monitors, store)
 
     target_specs = build_target_specs(monitors, effective_mode, topo_entry=topo_entry)
     already_ok = state_already_matches(monitors, target_specs, require_dpms_on=require_dpms_on)
@@ -862,6 +894,7 @@ def _sync_monitors_impl(
         print(json.dumps({
             "topology_key": tkey,
             "mode": effective_mode,
+            "audio_preference": audio_pref,
             "lid_closed": lid_closed,
             "already_ok": already_ok,
             "specs": target_specs,
@@ -894,6 +927,10 @@ def _sync_monitors_impl(
     update_nwg_active_profile(nwg_profile)
     if not already_ok or force_modeset or persist_mode:
         _notify_swaync_sync()
+
+    audio_monitors = (get_monitors_all() or monitors) if (not already_ok or force_modeset) else monitors
+    retry_wait = 0.6 if (not already_ok and effective_mode != "laptop") else 0.0
+    _sync_audio(audio_monitors, effective_mode, audio_pref, retry_hdmi_wait=retry_wait)
 
 
 def apply_mode(requested_mode):
@@ -962,6 +999,7 @@ def build_status_payload(monitors, store=None, lid_closed=False):
         "topology_key": topology_key(monitors),
         "mode": mode,
         "available_modes": available_modes,
+        "audio_preference": resolve_audio_preference(monitors, store),
         "lid_closed": lid_closed,
         "monitors": mon_list,
     }
@@ -1151,6 +1189,46 @@ def sync_from_nwg_apply():
         )
         update_nwg_active_profile(nwg_profile)
         _notify_swaync_sync()
+        audio_pref = resolve_audio_preference(monitors)
+        _sync_audio(monitors, mode, audio_pref, retry_hdmi_wait=0.6 if mode != "laptop" else 0.0)
+    finally:
+        _release_sync_lock(lock_fd)
+
+
+def record_audio_preference(sink_name):
+    if not sink_name:
+        return 0
+    lock_fd = _acquire_sync_lock()
+    try:
+        monitors = get_monitors_all()
+        if not monitors:
+            return 0
+        tkey = topology_key(monitors)
+        ext_active = any(
+            not is_laptop_output(m.get("name", "")) and not m.get("disabled", False)
+            for m in monitors
+        )
+        if tkey == "laptop" or not ext_active:
+            return 0
+
+        tier = audio_route.classify_sink_by_name(sink_name)
+        if tier == "internal":
+            new_pref = "internal"
+        elif tier == "hdmi":
+            new_pref = "external"
+        else:
+            return 0
+
+        store = load_topology_store()
+        topos = store.setdefault("topologies", {})
+        entry = topos.get(tkey)
+        if not isinstance(entry, dict):
+            entry = {"mode": resolve_mode(monitors, store)}
+        entry["audio_preference"] = new_pref
+        entry["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+        topos[tkey] = entry
+        save_topology_store(store)
+        return 0
     finally:
         _release_sync_lock(lock_fd)
 
@@ -1382,6 +1460,7 @@ def main():
     group.add_argument("--dpms-on", action="store_true", help="Restore active monitor DPMS and enforce mode")
     group.add_argument("--before-sleep", action="store_true", help="Prepare active monitor before suspend")
     group.add_argument("--wake", action="store_true", help="Recover displays after suspend wake")
+    group.add_argument("--record-audio-pref", metavar="SINK", help="Record speaker/HDMI preference for active external topology")
     args = parser.parse_args()
 
     if args.dry_run:
@@ -1405,6 +1484,8 @@ def main():
         before_sleep()
     elif args.wake:
         handle_wake()
+    elif args.record_audio_pref:
+        sys.exit(record_audio_preference(args.record_audio_pref))
     else:
         run_daemon()
 

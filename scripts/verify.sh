@@ -5,9 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "==> Checking Python scripts"
-mapfile -t py_files < <(find arch/hypr/scripts -type f -name '*.py' | sort)
+mapfile -t py_files < <(find arch/hypr/scripts tests -type f -name '*.py' 2>/dev/null | sort)
 if [[ ${#py_files[@]} -gt 0 ]]; then
   python3 -m py_compile "${py_files[@]}"
+fi
+
+if [[ -d tests ]]; then
+  echo "==> Running unit tests"
+  python3 -m unittest discover -s tests
 fi
 
 if [[ -f arch/waybar/workspaces.c ]] && command -v gcc >/dev/null 2>&1 && pkg-config --exists gtk+-3.0; then

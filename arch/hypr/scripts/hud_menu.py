@@ -12,6 +12,12 @@ import time
 import urllib.error
 import urllib.request
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import audio_route
+
 UID = os.getuid()
 LOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.lock"
 SOCK_PATH = f"/tmp/hypr-hud-menu-{UID}.sock"
@@ -541,16 +547,7 @@ def _parse_volume_pct(vol_map):
     return min(100, round(sum(vals) / len(vals))) if vals else 0
 
 
-def _audio_icon(props, name, is_source):
-    text = f"{(props or {}).get('device.icon_name', '')} {name}".lower()
-    if "headset" in text or "headphone" in text or "bluez" in text:
-        return "󰋋"
-    if "hdmi" in text or "display" in text:
-        return "󰍹"
-    return "󰍬" if is_source else "󰓃"
-
-
-def _parse_audio_devices(json_out, default_name, is_source):
+def _parse_audio_devices(json_out, default_name, is_source, cards_index=None):
     try:
         raw = json.loads(json_out)
     except ValueError:
@@ -565,13 +562,24 @@ def _parse_audio_devices(json_out, default_name, is_source):
             or props.get("device.class") == "monitor"
         ):
             continue
+        if not is_source:
+            kind = audio_route.classify_sink(item, cards_index=cards_index)
+            if (
+                kind == "hdmi"
+                and name != default_name
+                and not audio_route.is_sink_available(item, cards_index=cards_index)
+            ):
+                continue
+            desc = audio_route.sink_label(item, cards_index=cards_index)
+        else:
+            desc = item.get("description") or props.get("node.description") or name
         devices.append({
             "name": name,
-            "desc": item.get("description") or props.get("node.description") or name,
+            "desc": desc,
             "active": name == default_name,
             "mute": bool(item.get("mute", False)),
             "volume": _parse_volume_pct(item.get("volume")),
-            "icon": _audio_icon(props, name, is_source),
+            "icon": audio_route.audio_icon(item, is_source=is_source, cards_index=cards_index),
         })
     devices.sort(key=lambda d: (not d["active"], d["desc"].lower()))
     return devices
@@ -584,8 +592,15 @@ def query_audio():
     rc_i, srcs_out, _ = run_cmd(["pactl", "-f", "json", "list", "sources"], timeout=4)
     if rc_s != 0 and rc_i != 0:
         return False, [], [], err_s or "Audio server unavailable"
-    sinks = _parse_audio_devices(sinks_out, def_sink.strip(), is_source=False)
-    sources = _parse_audio_devices(srcs_out, def_src.strip(), is_source=True)
+    rc_c, cards_out, _ = run_cmd(["pactl", "-f", "json", "list", "cards"], timeout=4)
+    cards_index = {}
+    if rc_c == 0 and cards_out:
+        try:
+            cards_index = audio_route.index_cards(json.loads(cards_out))
+        except ValueError:
+            cards_index = {}
+    sinks = _parse_audio_devices(sinks_out, def_sink.strip(), is_source=False, cards_index=cards_index)
+    sources = _parse_audio_devices(srcs_out, def_src.strip(), is_source=True, cards_index=cards_index)
     return True, sinks, sources, ""
 
 
@@ -1595,7 +1610,10 @@ class HudMenu:
                         dev["desc"],
                         meta,
                         active=dev["active"],
-                        on_click=lambda _b, s=setter, n=dev["name"]: self._run_audio_cmd(["pactl", s, n]),
+                        on_click=lambda _b, s=setter, n=dev["name"]: self._run_audio_cmd(
+                            ["pactl", s, n],
+                            record_pref_sink=n if s == "set-default-sink" else None,
+                        ),
                     )
                 )
 
@@ -1606,9 +1624,21 @@ class HudMenu:
         self._render_audio((True, [], [], ""), status_msg="Loading audio...")
         self._run_async(query_audio, self._render_audio)
 
-    def _run_audio_cmd(self, cmd):
+    def _run_audio_cmd(self, cmd, record_pref_sink=None):
         def work():
             rc, _out, err = run_cmd(cmd, timeout=5)
+            if rc == 0 and record_pref_sink:
+                try:
+                    subprocess.Popen(
+                        [sys.executable, MONITOR_SWITCH_SCRIPT, "--record-audio-pref", record_pref_sink],
+                        start_new_session=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        close_fds=True,
+                    )
+                except OSError:
+                    pass
             msg = err.splitlines()[0] if rc != 0 and err else ""
             return rc != 0, msg, query_audio()
 
