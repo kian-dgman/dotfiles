@@ -8,6 +8,7 @@ import time
 from gi.repository import Gio, GLib
 
 from common import (
+    LOCKED_POLL,
     current_monitor,
     get_cursor_pos,
     get_monitor_bounds,
@@ -15,6 +16,7 @@ from common import (
     is_fullscreen,
     is_layer_open,
     is_process_running,
+    is_screen_locked,
     wayland_env,
 )
 
@@ -191,6 +193,11 @@ def main():
 
     while True:
         now = time.monotonic()
+        if is_screen_locked():
+            edge_enter_time = None
+            exit_enter_time = None
+            time.sleep(LOCKED_POLL)
+            continue
         pos = get_cursor_pos(default=None)
         if pos is None:
             time.sleep(IDLE_POLL)

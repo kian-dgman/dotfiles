@@ -5,8 +5,11 @@ import json
 import os
 import socket
 import subprocess
+import time
 
 _HYPR_SOCK_CACHE = None
+_LAST_LOCK_CHECK = 0.0
+_WAS_LOCKED = False
 
 
 def wayland_env():
@@ -143,6 +146,20 @@ def current_monitor(monitors, cx, cy):
     return monitors[0]
 
 
+LOCKED_POLL = 0.25
+
+
+def is_screen_locked(now=None):
+    """Return True while hyprlock is running, throttled to avoid per-tick /proc scans."""
+    global _LAST_LOCK_CHECK, _WAS_LOCKED
+    if now is None:
+        now = time.monotonic()
+    if now - _LAST_LOCK_CHECK >= (0.25 if _WAS_LOCKED else 0.5):
+        _LAST_LOCK_CHECK = now
+        _WAS_LOCKED = is_process_running("hyprlock")
+    return _WAS_LOCKED
+
+
 def is_process_running(name, proc=None):
     """Return True if proc or a non-zombie process named `name` is running."""
     if proc is not None and proc.poll() is None:
@@ -153,14 +170,12 @@ def is_process_running(name, proc=None):
             for entry in entries:
                 if not entry.name.isdigit():
                     continue
-                pid_dir = entry.path
                 try:
-                    with open(os.path.join(pid_dir, "comm"), "r") as f:
+                    with open(os.path.join(entry.path, "comm"), "r") as f:
                         if f.read().rstrip("\n") != name:
                             continue
-                    with open(os.path.join(pid_dir, "stat"), "r") as f:
+                    with open(os.path.join(entry.path, "stat"), "r") as f:
                         stat = f.read()
-                    # Process state follows the closing paren of comm: ") S ..."
                     rparen = stat.rfind(")")
                     if rparen != -1 and len(stat) > rparen + 2 and stat[rparen + 2] != "Z":
                         return True

@@ -5,12 +5,14 @@ import subprocess
 import time
 
 from common import (
+    LOCKED_POLL,
     current_monitor,
     get_cursor_pos,
     get_monitor_bounds,
     is_fullscreen,
     is_layer_open,
     is_process_running,
+    is_screen_locked,
     wayland_env,
 )
 
@@ -37,6 +39,11 @@ def main():
 
     while True:
         now = time.monotonic()
+        if is_screen_locked():
+            edge_enter_time = None
+            exit_enter_time = None
+            time.sleep(LOCKED_POLL)
+            continue
         cx, cy = get_cursor_pos()
         if now - last_mon_check >= 5.0 or not any(
             m["x"] <= cx < m["x"] + m["w"] and m["y"] <= cy < m["y"] + m["h"]

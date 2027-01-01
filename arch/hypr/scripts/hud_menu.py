@@ -59,7 +59,7 @@ CHARGE_TYPE_META = {
 }
 
 POWER_ACTIONS = [
-    ("l", "", "Lock", ["hyprlock"]),
+    ("l", "", "Lock", ["loginctl", "lock-session"]),
     ("s", "󰤄", "Suspend", ["systemctl", "suspend-then-hibernate"]),
     ("h", "󰋊", "Hibernate", ["systemctl", "hibernate"]),
     ("r", "󰜉", "Reboot", ["systemctl", "reboot"]),
@@ -2844,6 +2844,10 @@ def send_menu_command(view):
             return
 
 
+def send_hide_command():
+    _try_send((json.dumps({"action": "hide"}) + "\n").encode("utf-8"))
+
+
 def _ensure_gtk():
     global Gio, Gdk, GLib, Gtk, Gtk4LayerShell, Pango
     global acquire_lock, get_active_monitor, load_css, select_monitor, start_json_socket
@@ -2877,7 +2881,10 @@ def run_daemon():
         if "hud" not in holder:
             hud = HudMenu(gtk_app)
             holder["hud"] = hud
-            start_json_socket(SOCK_PATH, lambda p: hud.show_menu(p.get("menu"), toggle=True))
+            start_json_socket(
+                SOCK_PATH,
+                lambda p: hud.hide() if p.get("action") == "hide" else hud.show_menu(p.get("menu"), toggle=True),
+            )
 
     app.connect("activate", on_activate)
     app.hold()
@@ -2886,12 +2893,16 @@ def run_daemon():
 
 def main():
     parser = argparse.ArgumentParser(description="Hyprland monochrome HUD menu daemon")
-    parser.add_argument("--daemon", action="store_true", help="Run the persistent HUD daemon")
-    parser.add_argument("--show", choices=VALID_VIEWS, help="Show a specific HUD view")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--daemon", action="store_true", help="Run the persistent HUD daemon")
+    group.add_argument("--show", choices=VALID_VIEWS, help="Show a specific HUD view")
+    group.add_argument("--hide", action="store_true", help="Hide the HUD if open")
     args = parser.parse_args()
 
     if args.show:
         send_menu_command(args.show)
+    elif args.hide:
+        send_hide_command()
     else:
         run_daemon()
 

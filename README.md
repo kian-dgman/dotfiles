@@ -13,6 +13,7 @@ swe/
   zsh/      Zsh config + prompt
 arch/
   hypr/     Hyprland (Lua), hypridle, hyprlock, hyprpaper, autohide/OSD/session scripts
+  ly/       Ly TTY display manager config (synced to /etc/ly/config.ini)
   rofi/     App launcher theme & config
   swaync/   Notification center & quick controls
   waybar/   Status bar & power menu
@@ -47,6 +48,7 @@ Existing target files/directories are backed up with a `.bak.<timestamp>` suffix
 * **GPU env vars:** `arch/hypr/hyprland.lua` auto-enables `LIBVA_DRIVER_NAME=nvidia` and `__GLX_VENDOR_LIBRARY_NAME=nvidia` only when `/proc/driver/nvidia/version` exists.
 * **Backlight:** `arch/swaync/config.json` uses `nvidia_wmi_ec_backlight` (check `ls /sys/class/backlight` for your laptop, e.g. `intel_backlight` or `amdgpu_bl0`).
 * **Generated monitor config:** `arch/hypr/monitors.lua` is git-ignored because `monitor_switch.py` regenerates it on display changes.
+* **Login manager (`ly`):** `arch/ly/config.ini` is tracked in the repo and synced manually to `/etc/ly/config.ini` (`sudo install -m 644 arch/ly/config.ini /etc/ly/config.ini`).
 * **Passwordless Ollama HUD auto-lifecycle (optional):** To allow `Super+A` (`hud_menu.py`) to auto-start and auto-stop `ollama.service` via `systemctl --no-ask-password` without polkit prompts, add `/etc/polkit-1/rules.d/50-ollama.rules`:
   ```js
   polkit.addRule(function(action, subject) {

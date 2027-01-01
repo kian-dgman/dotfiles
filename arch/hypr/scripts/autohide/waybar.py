@@ -6,12 +6,14 @@ import subprocess
 import time
 
 from common import (
+    LOCKED_POLL,
     current_monitor,
     get_cursor_pos,
     get_monitor_bounds,
     is_fullscreen,
     is_layer_open,
     is_process_running,
+    is_screen_locked,
     wayland_env,
 )
 
@@ -59,6 +61,11 @@ class WaybarAutohide:
     def step(self, now=None):
         if now is None:
             now = time.monotonic()
+
+        if is_screen_locked():
+            self.edge_enter_time = None
+            self.exit_enter_time = None
+            return LOCKED_POLL
 
         pos = get_cursor_pos(default=None)
         if pos is None:
