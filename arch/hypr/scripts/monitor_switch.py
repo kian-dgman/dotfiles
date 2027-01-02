@@ -7,6 +7,7 @@ import fcntl
 import glob
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -33,6 +34,7 @@ NWG_PROFILES_DIR = os.path.join(NWG_DIR, "profiles")
 NWG_ACTIVE_PROFILE = os.path.join(NWG_DIR, "active_profile.json")
 MONITOR_CACHE_FILE = os.path.join(NWG_DIR, "monitors_cache.json")
 TOPOLOGY_PROFILES_FILE = os.path.join(NWG_DIR, "topology_profiles.json")
+MONITOR_BLUETOOTH_FILE = os.path.join(NWG_DIR, "monitor_bluetooth.json")
 
 LID_STATE_GLOB = "/proc/acpi/button/lid/*/state"
 BACKLIGHT_GLOB = "/sys/class/backlight/*/brightness"
@@ -42,6 +44,8 @@ VALID_AUDIO_PREFS = ("auto", "external", "internal")
 COLOR_MODES = ("auto", "wide", "edid", "hdr", "hdredid")
 SUSPEND_COOLDOWN_SECS = 5.0
 WAKE_COALESCE_SECS = 0.8
+BT_ACTION_COOLDOWN_SECS = 8.0
+MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 
 TRANSFORMS_INT_TO_STR = {
     0: "normal",
@@ -184,6 +188,154 @@ def _sync_audio(monitors, mode, audio_pref, retry_hdmi_wait=0.0):
         )
     except Exception as e:
         print(f"[monitor_switch] audio sync failed: {e}", file=sys.stderr)
+
+
+def load_monitor_bluetooth_rules():
+    data = load_json(MONITOR_BLUETOOTH_FILE)
+    if isinstance(data, dict):
+        data = data.get("rules")
+    if not isinstance(data, list):
+        return []
+    rules = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        mon = str(item.get("monitor") or "").strip()
+        mac = str(item.get("mac") or "").strip().upper()
+        if not mon or not MAC_RE.match(mac):
+            continue
+        rules.append({
+            "monitor": mon,
+            "mac": mac,
+            "disconnect_on_unplug": bool(item.get("disconnect_on_unplug", True)),
+            "power_on_if_off": bool(item.get("power_on_if_off", False)),
+        })
+    return rules
+
+
+def _bt_state_path():
+    return os.path.join(get_runtime_dir(), "hypr_monitor_bt.json")
+
+
+def _run_bluetoothctl(args, timeout=3):
+    env = dict(os.environ, LC_ALL="C")
+    try:
+        res = subprocess.run(
+            ["bluetoothctl"] + list(args),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+        )
+        return res.returncode, res.stdout
+    except Exception:
+        return 1, ""
+
+
+def _bt_adapter_powered():
+    rc, out = _run_bluetoothctl(["show"])
+    return rc == 0 and any(line.strip() == "Powered: yes" for line in out.splitlines())
+
+
+def _bt_device_connected(mac):
+    rc, out = _run_bluetoothctl(["info", mac])
+    return rc == 0 and any(line.strip() == "Connected: yes" for line in out.splitlines())
+
+
+def _spawn_bluetoothctl(args):
+    proc = subprocess.Popen(
+        ["bluetoothctl"] + list(args),
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+    )
+    threading.Thread(target=proc.wait, daemon=True).start()
+
+
+def sync_monitor_bluetooth(monitors):
+    rules = load_monitor_bluetooth_rules()
+    if not rules or not shutil.which("bluetoothctl"):
+        return
+
+    present = {output_key(m) for m in monitors if output_key(m)}
+    active = {output_key(m) for m in monitors if output_key(m) and not m.get("disabled", False)}
+
+    state_path = _bt_state_path()
+    state = load_json(state_path, default={})
+    if not isinstance(state, dict):
+        state = {}
+    seen = set(state.get("seen_monitors") or [])
+    prev_seen = set(seen)
+    now = time.monotonic()
+    last_attempts = {
+        k: ts
+        for k, ts in (state.get("last_attempts") or {}).items()
+        if isinstance(ts, (int, float)) and 0 <= (now - ts) < BT_ACTION_COOLDOWN_SECS
+    }
+
+    connect_rules = [r for r in rules if r["monitor"] in active]
+    present_macs = {r["mac"] for r in rules if r["monitor"] in present}
+    active_macs = {r["mac"] for r in connect_rules}
+    for r in connect_rules:
+        seen.add(r["monitor"])
+
+    disconnect_macs = []
+    for r in rules:
+        if r["monitor"] not in present and r["monitor"] in seen:
+            seen.discard(r["monitor"])
+            if (
+                r["disconnect_on_unplug"]
+                and r["mac"] not in present_macs
+                and r["mac"] not in active_macs
+                and r["mac"] not in disconnect_macs
+            ):
+                disconnect_macs.append(r["mac"])
+
+    connect_macs = []
+    for r in connect_rules:
+        if r["mac"] not in connect_macs:
+            connect_macs.append(r["mac"])
+
+    state_dirty = seen != prev_seen
+    if connect_macs or disconnect_macs:
+        powered = _bt_adapter_powered()
+        if not powered and any(r["power_on_if_off"] for r in connect_rules):
+            rc, _ = _run_bluetoothctl(["power", "on"], timeout=5)
+            powered = rc == 0
+
+        if powered:
+            for mac in connect_macs:
+                key = f"connect:{mac}"
+                if key in last_attempts:
+                    continue
+                if not _bt_device_connected(mac):
+                    _spawn_bluetoothctl(["connect", mac])
+                    last_attempts[key] = now
+                    state_dirty = True
+
+            for mac in disconnect_macs:
+                key = f"disconnect:{mac}"
+                if key in last_attempts:
+                    continue
+                if _bt_device_connected(mac):
+                    _spawn_bluetoothctl(["disconnect", mac])
+                    last_attempts[key] = now
+                    state_dirty = True
+
+    if state_dirty or last_attempts != (state.get("last_attempts") or {}):
+        save_json(state_path, {
+            "seen_monitors": sorted(seen),
+            "last_attempts": last_attempts,
+        })
+
+
+def _sync_bluetooth(monitors):
+    try:
+        sync_monitor_bluetooth(monitors)
+    except Exception as e:
+        print(f"[monitor_switch] bluetooth sync failed: {e}", file=sys.stderr)
 
 
 def run_hyprctl(args):
@@ -793,7 +945,7 @@ def trigger_lid_suspend():
     )
 
 
-def sync_monitors(dry_run=False, force_modeset=False, require_dpms_on=False):
+def sync_monitors(dry_run=False, force_modeset=False, require_dpms_on=True, notify_sync=False):
     ensure_default_profiles()
     lock_fd = None if dry_run else _acquire_sync_lock()
     try:
@@ -805,9 +957,19 @@ def sync_monitors(dry_run=False, force_modeset=False, require_dpms_on=False):
             dry_run=dry_run,
             force_modeset=force_modeset,
             require_dpms_on=require_dpms_on,
+            notify_sync=notify_sync,
         )
     finally:
         _release_sync_lock(lock_fd)
+
+
+def _fallback_preferred_spec(spec):
+    fallback = dict(spec)
+    fallback["physical_width"] = 0
+    fallback["physical_height"] = 0
+    fallback["refresh"] = 60.0
+    fallback["scale"] = "auto"
+    return fallback
 
 
 def _apply_target_specs(target_specs, monitors):
@@ -816,20 +978,53 @@ def _apply_target_specs(target_specs, monitors):
 
     primary_specs = [s for s in enabled_specs if not s.get("mirror")]
     mirror_specs = [s for s in enabled_specs if s.get("mirror")]
+    ordered_enabled = primary_specs + mirror_specs
 
     # Enable primary outputs before mirror outputs and before disabling internal panel.
-    for spec in primary_specs + mirror_specs:
-        apply_monitor_spec(spec)
+    apply_ok = {}
+    for spec in ordered_enabled:
+        ok, _ = apply_monitor_spec(spec)
+        apply_ok[spec["name"]] = ok
         apply_dpms("on", spec["name"])
 
-    if disabled_specs and enabled_specs:
+    updated_monitors = {m["name"]: m for m in get_monitors_all()} if ordered_enabled else {}
+    needs_retry = []
+    for spec in ordered_enabled:
+        live = updated_monitors.get(spec["name"])
+        if (
+            not apply_ok.get(spec["name"], True)
+            or not live
+            or live.get("disabled", False)
+            or not bool(live.get("dpmsStatus", True))
+        ):
+            needs_retry.append((spec, live))
+
+    if needs_retry:
+        time.sleep(0.15)
+        for spec, live in needs_retry:
+            if not apply_ok.get(spec["name"], True) or not live or live.get("disabled", False):
+                retry_spec = _fallback_preferred_spec(spec) if (spec.get("physical_width", 0) > 0 and not spec.get("mirror")) else spec
+                apply_monitor_spec(retry_spec)
+            apply_dpms("on", spec["name"])
+        updated_monitors = {m["name"]: m for m in get_monitors_all()}
+
+    can_disable = True
+    if ordered_enabled and updated_monitors:
+        can_disable = any(
+            not updated_monitors.get(s["name"], {}).get("disabled", True)
+            for s in ordered_enabled
+        )
+
+    if disabled_specs and ordered_enabled and can_disable:
         time.sleep(0.1)
 
-    for spec in disabled_specs:
-        apply_dpms("off", spec["name"])
-        apply_monitor_spec(spec)
+    if can_disable:
+        for spec in disabled_specs:
+            apply_dpms("off", spec["name"])
+            apply_monitor_spec(spec)
+        if disabled_specs:
+            updated_monitors = {m["name"]: m for m in get_monitors_all()}
 
-    updated_monitors = {m["name"]: m for m in get_monitors_all()}
     for spec in target_specs:
         if spec.get("active", True) and not spec.get("mirror") and (
             spec.get("physical_width", 0) == 0 or isinstance(spec.get("scale"), str)
@@ -862,7 +1057,8 @@ def _sync_monitors_impl(
     force_modeset=False,
     mode_override=None,
     persist_mode=False,
-    require_dpms_on=False,
+    require_dpms_on=True,
+    notify_sync=False,
 ):
     ext_mons = [m for m in monitors if not is_laptop_output(m.get("name", ""))]
     lid_closed = is_lid_closed()
@@ -925,12 +1121,19 @@ def _sync_monitors_impl(
         )
 
     update_nwg_active_profile(nwg_profile)
-    if not already_ok or force_modeset or persist_mode:
+    if not already_ok or force_modeset or persist_mode or notify_sync:
         _notify_swaync_sync()
 
+    if (not already_ok or force_modeset) and any(
+        s.get("active", True) and is_laptop_output(s.get("name", ""))
+        for s in target_specs
+    ):
+        ensure_visible_brightness()
+
     audio_monitors = (get_monitors_all() or monitors) if (not already_ok or force_modeset) else monitors
-    retry_wait = 0.6 if (not already_ok and effective_mode != "laptop") else 0.0
+    retry_wait = 0.6 if (effective_mode != "laptop" and (not already_ok or force_modeset)) else 0.0
     _sync_audio(audio_monitors, effective_mode, audio_pref, retry_hdmi_wait=retry_wait)
+    _sync_bluetooth(audio_monitors)
 
 
 def apply_mode(requested_mode):
@@ -1024,7 +1227,7 @@ def handle_lid_closed():
             return
         ext_mons = [m for m in monitors if not is_laptop_output(m.get("name", ""))]
         if ext_mons:
-            _sync_monitors_impl(monitors, mode_override="external", persist_mode=False)
+            _sync_monitors_impl(monitors, mode_override="external", persist_mode=False, notify_sync=True)
         else:
             trigger_lid_suspend()
     finally:
@@ -1032,7 +1235,7 @@ def handle_lid_closed():
 
 
 def handle_lid_open():
-    sync_monitors()
+    sync_monitors(notify_sync=True)
 
 
 def dpms_off_active():
@@ -1043,10 +1246,13 @@ def dpms_off_active():
 
 
 def dpms_on_active():
-    """Restore DPMS and mode only when an active monitor has DPMS off."""
+    """Restore DPMS and brightness when monitors are off, disabled, or dimmed."""
     monitors = get_monitors_all()
-    if any(not m.get("disabled", False) and not bool(m.get("dpmsStatus", True)) for m in monitors):
+    active_mons = [m for m in monitors if not m.get("disabled", False)]
+    if not active_mons or any(not bool(m.get("dpmsStatus", True)) for m in active_mons):
         _recover_wake()
+    else:
+        ensure_visible_brightness(restore_kbd=True)
 
 
 def before_sleep():
@@ -1093,19 +1299,15 @@ def ensure_visible_brightness(restore_kbd=False):
     """Restore panel backlight (and optionally kbd backlight) if left dimmed at 0/1."""
     if not shutil.which("brightnessctl"):
         return
-    bl_paths = sorted(glob.glob(BACKLIGHT_GLOB))
-    if not bl_paths:
-        return
-    bl_path = bl_paths[0]
-    val = _read_sysfs_int(bl_path)
-    if val is None or val > 1:
-        return
-
-    bl_dev = os.path.basename(os.path.dirname(bl_path))
-    _run_brightnessctl(["-d", bl_dev, "-r"])
-    val = _read_sysfs_int(bl_path)
-    if val is not None and val <= 1:
-        _run_brightnessctl(["-d", bl_dev, "set", "50%"])
+    for bl_path in sorted(glob.glob(BACKLIGHT_GLOB)):
+        val = _read_sysfs_int(bl_path)
+        if val is None or val > 1:
+            continue
+        bl_dev = os.path.basename(os.path.dirname(bl_path))
+        _run_brightnessctl(["-d", bl_dev, "-r"])
+        val = _read_sysfs_int(bl_path)
+        if val is not None and val <= 1:
+            _run_brightnessctl(["-d", bl_dev, "set", "50%"])
 
     if restore_kbd and _read_sysfs_int(KBD_BACKLIGHT_BRIGHTNESS) == 0:
         _run_brightnessctl(["-rd", "platform::kbd_backlight"])
@@ -1191,6 +1393,7 @@ def sync_from_nwg_apply():
         _notify_swaync_sync()
         audio_pref = resolve_audio_preference(monitors)
         _sync_audio(monitors, mode, audio_pref, retry_hdmi_wait=0.6 if mode != "laptop" else 0.0)
+        _sync_bluetooth(monitors)
     finally:
         _release_sync_lock(lock_fd)
 
@@ -1321,6 +1524,7 @@ def run_daemon():
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
+        lock_fd.close()
         return
 
     pid_path = os.path.join(runtime_dir, "hypr_monitor_switch.pid")
@@ -1394,10 +1598,11 @@ def run_daemon():
                             wake_deadlines.pop(0)
                             _recover_wake()
 
+                        if pending_nwg_sync_at is not None and now >= pending_nwg_sync_at:
+                            pending_nwg_sync_at = None
+                            sync_from_nwg_apply()
+
                         if not readable:
-                            if pending_nwg_sync_at is not None and now >= pending_nwg_sync_at:
-                                pending_nwg_sync_at = None
-                                sync_from_nwg_apply()
                             continue
 
                         if s not in readable:
@@ -1415,19 +1620,17 @@ def run_daemon():
                         if ev_set.intersection(hotplug_events):
                             pending_nwg_sync_at = None
                             drained, buf, closed = _drain_socket_events(s, buf, 0.25)
-                            if closed:
-                                return
                             ev_set.update(drained)
 
-                            if ev_set.intersection(remove_events) and not ev_set.intersection(add_events):
+                            if not closed and ev_set.intersection(remove_events) and not ev_set.intersection(add_events):
                                 # Extra grace window so transient DP/USB-C link drops don't flash eDP-1.
                                 grace, buf, closed = _drain_socket_events(s, buf, 0.25)
-                                if closed:
-                                    return
                                 ev_set.update(grace)
 
                             saw_reload = "configreloaded" in ev_set
                             sync_monitors()
+                            if closed:
+                                return
 
                         if saw_reload:
                             confirm_timeout = int(get_nwg_config().get("confirm-timeout", 10))
@@ -1444,6 +1647,16 @@ def run_daemon():
                 watcher_state["proc"].terminate()
             except Exception:
                 pass
+        for fd in (wake_r, wake_w):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_fd.close()
 
 
 def main():

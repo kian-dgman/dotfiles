@@ -603,6 +603,119 @@ class AudioRouteUnitTests(unittest.TestCase):
                 retry_hdmi_wait=0.6,
             )
 
+    def test_mismatched_acp_hdmi_profile_switches_to_available_port_profile(self):
+        state = {"profile": "output:hdmi-stereo", "default": make_speaker_sink()["name"]}
+
+        def get_cards():
+            return [{
+                "name": "alsa_card.pci-0000_01_00.1",
+                "active_profile": state["profile"],
+                "profiles": {
+                    "off": {"sinks": 0, "priority": 0, "available": True},
+                    "output:hdmi-stereo": {"sinks": 1, "priority": 5900, "available": True},
+                    "output:hdmi-stereo-extra1": {"sinks": 1, "priority": 5700, "available": True},
+                },
+                "ports": {
+                    "hdmi-output-0": {
+                        "type": "HDMI",
+                        "availability": "not available",
+                        "properties": {"port.type": "hdmi"},
+                        "profiles": ["output:hdmi-stereo"],
+                    },
+                    "hdmi-output-1": {
+                        "type": "HDMI",
+                        "availability": "available",
+                        "properties": {"port.type": "hdmi", "device.product.name": "SAMSUNG"},
+                        "profiles": ["output:hdmi-stereo-extra1"],
+                    },
+                },
+            }]
+
+        def get_sinks():
+            spk = make_speaker_sink()
+            if state["profile"] == "output:hdmi-stereo":
+                return [spk, make_hdmi_sink(1, availability="not available")]
+            return [spk, make_hdmi_sink(2, availability="available")]
+
+        def set_profile(_c, prof):
+            state["profile"] = prof
+            return True
+
+        def set_default(name):
+            state["default"] = name
+            return True
+
+        res = audio_route.sync_audio_for_monitors(
+            make_monitors(ext_active=True),
+            "external",
+            list_cards_fn=get_cards,
+            list_sinks_fn=get_sinks,
+            get_default_sink_fn=lambda: state["default"],
+            set_default_sink_fn=set_default,
+            set_card_profile_fn=set_profile,
+            sleep_fn=lambda _t: None,
+        )
+        self.assertTrue(res["changed"])
+        self.assertEqual(state["profile"], "output:hdmi-stereo-extra1")
+        self.assertEqual(state["default"], "alsa_output.pci-0000_04_00.1.HiFi__HDMI2__sink")
+
+    def test_retry_hdmi_wait_waits_for_sink_availability_lag(self):
+        state = {"poll": 0, "default": make_speaker_sink()["name"]}
+        cards = [make_hdmi_card(hdmi1_avail="available")]
+
+        def get_sinks():
+            state["poll"] += 1
+            avail = "available" if state["poll"] >= 3 else "not available"
+            return [make_speaker_sink(), make_hdmi_sink(1, availability=avail)]
+
+        res = audio_route.sync_audio_for_monitors(
+            make_monitors(ext_active=True),
+            "external",
+            retry_hdmi_wait=0.5,
+            list_cards_fn=lambda: cards,
+            list_sinks_fn=get_sinks,
+            get_default_sink_fn=lambda: state["default"],
+            set_default_sink_fn=lambda n: state.__setitem__("default", n) or True,
+            set_card_profile_fn=lambda _c, _p: True,
+            sleep_fn=lambda _t: None,
+        )
+        self.assertTrue(res["changed"])
+        self.assertEqual(state["default"], make_hdmi_sink(1)["name"])
+
+    def test_auto_null_dummy_sink_falls_back_to_speaker(self):
+        dummy = {"name": "auto_null", "description": "Dummy Output", "properties": {}, "ports": []}
+        spk = make_speaker_sink()
+        chosen = []
+        res = audio_route.sync_audio_for_monitors(
+            make_monitors(ext_active=False, laptop_active=True),
+            "laptop",
+            list_cards_fn=lambda: [],
+            list_sinks_fn=lambda: [dummy, spk],
+            get_default_sink_fn=lambda: "auto_null",
+            set_default_sink_fn=lambda n: chosen.append(n) or True,
+            set_card_profile_fn=lambda _c, _p: True,
+        )
+        self.assertTrue(res["changed"])
+        self.assertEqual(chosen, [spk["name"]])
+
+    def test_personal_audio_skips_hdmi_retry_wait(self):
+        bt = make_bluetooth_sink()
+        sleeps = []
+        res = audio_route.sync_audio_for_monitors(
+            make_monitors(ext_active=True),
+            "external",
+            retry_hdmi_wait=1.0,
+            list_cards_fn=lambda: [make_hdmi_card(active_profile="pro-audio", hdmi1_avail="not available")],
+            list_sinks_fn=lambda: [bt, make_speaker_sink()],
+            get_default_sink_fn=lambda: bt["name"],
+            set_default_sink_fn=lambda _n: True,
+            set_card_profile_fn=lambda _c, _p: True,
+            sleep_fn=lambda t: sleeps.append(t),
+        )
+        self.assertFalse(res["changed"])
+        self.assertEqual(res["reason"], "keep_personal")
+        self.assertEqual(sleeps, [])
+
 
 if __name__ == "__main__":
     unittest.main()

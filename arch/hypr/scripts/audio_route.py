@@ -331,19 +331,37 @@ def _is_pro_sink(sink):
     )
 
 
+def _active_profile_covers_available_hdmi(card):
+    active_prof = str(card.get("active_profile") or "").strip()
+    if active_prof in ("pro-audio", "off", ""):
+        return False
+    avail_ports = [
+        pinfo
+        for pname, pinfo in (card.get("ports") or {}).items()
+        if is_hdmi_port(pname, pinfo) and pinfo.get("availability") == "available"
+    ]
+    if not avail_ports:
+        return True
+    if any(pinfo.get("profiles") for pinfo in avail_ports):
+        return any(active_prof in (pinfo.get("profiles") or ()) for pinfo in avail_ports)
+    return True
+
+
 def ensure_hdmi_card_profiles(
     cards,
-    list_sinks_fn=list_sinks,
-    set_profile_fn=set_card_profile,
-    sleep_fn=time.sleep,
+    list_sinks_fn=None,
+    set_profile_fn=None,
+    sleep_fn=None,
     wait_timeout=1.0,
 ):
+    list_sinks_fn = list_sinks if list_sinks_fn is None else list_sinks_fn
+    set_profile_fn = set_card_profile if set_profile_fn is None else set_profile_fn
+    sleep_fn = time.sleep if sleep_fn is None else sleep_fn
     switched_cards = []
     for card in cards or ():
         if not isinstance(card, dict):
             continue
-        active_prof = str(card.get("active_profile") or "").strip()
-        if active_prof not in ("pro-audio", "off", ""):
+        if _active_profile_covers_available_hdmi(card):
             continue
         target_prof = choose_best_hdmi_profile(card)
         if not target_prof:
@@ -482,13 +500,19 @@ def sync_audio_for_monitors(
     mode,
     audio_preference="auto",
     retry_hdmi_wait=0.0,
-    list_cards_fn=list_cards,
-    list_sinks_fn=list_sinks,
-    get_default_sink_fn=get_default_sink,
-    set_default_sink_fn=set_default_sink,
-    set_card_profile_fn=set_card_profile,
-    sleep_fn=time.sleep,
+    list_cards_fn=None,
+    list_sinks_fn=None,
+    get_default_sink_fn=None,
+    set_default_sink_fn=None,
+    set_card_profile_fn=None,
+    sleep_fn=None,
 ):
+    list_cards_fn = list_cards if list_cards_fn is None else list_cards_fn
+    list_sinks_fn = list_sinks if list_sinks_fn is None else list_sinks_fn
+    get_default_sink_fn = get_default_sink if get_default_sink_fn is None else get_default_sink_fn
+    set_default_sink_fn = set_default_sink if set_default_sink_fn is None else set_default_sink_fn
+    set_card_profile_fn = set_card_profile if set_card_profile_fn is None else set_card_profile_fn
+    sleep_fn = time.sleep if sleep_fn is None else sleep_fn
     cards = list_cards_fn()
     sinks = list_sinks_fn()
     if not sinks:
@@ -501,41 +525,48 @@ def sync_audio_for_monitors(
 
     ext_active = mode != "laptop" and bool(_active_external_monitors(monitors))
     if ext_active:
-        refreshed_cards = False
-        if retry_hdmi_wait > 0 and audio_preference != "internal":
-            # DRM/HDA jack detection can trail Hyprland modeset slightly.
-            deadline = time.monotonic() + retry_hdmi_wait
-            while not any(
-                is_hdmi_port(pname, pinfo) and pinfo.get("availability") == "available"
-                for c in cards
-                for pname, pinfo in (c.get("ports") or {}).items()
-            ):
-                if time.monotonic() >= deadline:
-                    break
-                sleep_fn(0.05)
-                cards = list_cards_fn()
-                refreshed_cards = True
+        if cur_tier in ("wired", "bluetooth"):
+            return {"changed": False, "target": default_sink, "reason": "keep_personal"}
 
-        switched_profile = ensure_hdmi_card_profiles(
+        if ensure_hdmi_card_profiles(
             cards,
             list_sinks_fn=list_sinks_fn,
             set_profile_fn=set_card_profile_fn,
             sleep_fn=sleep_fn,
-        )
-        if switched_profile or refreshed_cards:
+        ):
             cards = list_cards_fn()
             sinks = list_sinks_fn()
             cards_index = index_cards(cards)
-            if cur_tier in ("wired", "bluetooth"):
-                # Restore personal audio if WirePlumber switched default on card profile change.
-                if get_default_sink_fn() != default_sink:
-                    set_default_sink_fn(default_sink)
-                return {"changed": False, "target": default_sink, "reason": "keep_personal"}
             default_sink = get_default_sink_fn()
             cur_sink = next((s for s in sinks if s.get("name") == default_sink), None)
             cur_tier = classify_sink(cur_sink, cards_index=cards_index) if cur_sink else "other"
 
-    if cur_tier in ("wired", "bluetooth"):
+        if (
+            retry_hdmi_wait > 0
+            and audio_preference != "internal"
+            and select_hdmi_sink_for_monitors(sinks, monitors, cards_index=cards_index) is None
+        ):
+            # DRM/HDA jack detection and PipeWire sink availability can trail Hyprland modeset.
+            deadline = time.monotonic() + retry_hdmi_wait
+            while time.monotonic() < deadline:
+                sleep_fn(0.05)
+                cards = list_cards_fn()
+                if ensure_hdmi_card_profiles(
+                    cards,
+                    list_sinks_fn=list_sinks_fn,
+                    set_profile_fn=set_card_profile_fn,
+                    sleep_fn=sleep_fn,
+                ):
+                    cards = list_cards_fn()
+                sinks = list_sinks_fn()
+                cards_index = index_cards(cards)
+                if select_hdmi_sink_for_monitors(sinks, monitors, cards_index=cards_index) is not None:
+                    break
+            default_sink = get_default_sink_fn()
+            cur_sink = next((s for s in sinks if s.get("name") == default_sink), None)
+            cur_tier = classify_sink(cur_sink, cards_index=cards_index) if cur_sink else "other"
+
+    elif cur_tier in ("wired", "bluetooth"):
         return {"changed": False, "target": default_sink, "reason": "keep_personal"}
 
     if ext_active and audio_preference != "internal":
@@ -545,7 +576,8 @@ def sync_audio_for_monitors(
                 return {"changed": True, "target": target_hdmi["name"], "reason": "hdmi_routed"}
             return {"changed": False, "target": default_sink, "reason": "already_hdmi"}
 
-    if cur_tier == "hdmi" or cur_sink is None or not is_sink_available(cur_sink, cards_index):
+    is_dummy = cur_sink is not None and str(cur_sink.get("name") or "") == "auto_null"
+    if cur_tier == "hdmi" or is_dummy or cur_sink is None or not is_sink_available(cur_sink, cards_index):
         fallback = select_fallback_sink(sinks, cards_index=cards_index)
         if fallback and fallback.get("name") != default_sink and set_default_sink_fn(fallback["name"]):
             return {"changed": True, "target": fallback["name"], "reason": "fallback"}

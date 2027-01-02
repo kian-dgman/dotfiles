@@ -904,6 +904,7 @@ class HudMenu:
         self._exit_timer_id = None
         self._waybar_open = False
         self._shift_grace_until = 0.0
+        self._current_monitor = None
         self._display_available_modes = set()
         self.chat_messages = []
         self.chat_models = []
@@ -949,6 +950,8 @@ class HudMenu:
         load_css(HUD_CSS)
 
         self.backdrop = Gtk.ApplicationWindow(application=app)
+        self.backdrop.set_hide_on_close(True)
+        self.backdrop.connect("close-request", lambda *_a: (self.hide(), True)[1])
         self.backdrop.add_css_class("hud-backdrop")
         self.backdrop.set_decorated(False)
         Gtk4LayerShell.init_for_window(self.backdrop)
@@ -982,6 +985,8 @@ class HudMenu:
         self.backdrop.add_controller(self.backdrop_motion)
 
         self.window = Gtk.ApplicationWindow(application=app)
+        self.window.set_hide_on_close(True)
+        self.window.connect("close-request", lambda *_a: (self.hide(), True)[1])
         self.window.add_css_class("hud-window")
         self.window.set_decorated(False)
         self.window.set_resizable(False)
@@ -1849,6 +1854,19 @@ class HudMenu:
         self._render_display((True, {"mode": "", "available_modes": [], "monitors": []}, ""), status_msg="Loading displays...")
         self._run_async(query_display_status, self._render_display)
 
+    def _bind_monitor(self, mon_name, unmap_if_changed=False):
+        rebind = unmap_if_changed and (
+            (mon_name and mon_name != self._current_monitor) or not self.window.get_visible()
+        )
+        if rebind:
+            self.window.set_visible(False)
+            self.backdrop.set_visible(False)
+        if mon_name:
+            select_monitor(self.backdrop, mon_name)
+            select_monitor(self.window, mon_name)
+            self._current_monitor = mon_name
+        return rebind
+
     def _set_display_mode(self, mode):
         if self.busy:
             return
@@ -1865,11 +1883,15 @@ class HudMenu:
         def done(res):
             self.busy = False
             is_err, msg, status_res = res
+            rebound = False
             if self.visible and self.active_view == "display":
-                mon_name = get_active_monitor()
-                select_monitor(self.backdrop, mon_name)
-                select_monitor(self.window, mon_name)
+                rebound = self._bind_monitor(get_active_monitor(), unmap_if_changed=True)
             self._render_display(status_res, status_msg=msg, is_error=is_err)
+            if rebound:
+                self.backdrop.set_visible(True)
+                self.backdrop.present()
+                self.window.set_visible(True)
+                self.window.present()
 
         self._run_async(work, done)
 
@@ -2746,7 +2768,7 @@ class HudMenu:
             self._scroll_chat_to_bottom()
 
     def show_menu(self, view, toggle=True):
-        if toggle and self.visible and self.active_view == view:
+        if toggle and self.visible and self.window.get_visible() and self.active_view == view:
             self.hide()
             return
         builder = self.views.get(view)
@@ -2783,9 +2805,8 @@ class HudMenu:
         self._shift_grace_until = 0.0
         self._cancel_exit_timer()
         self.visible = True
-        mon_name = get_active_monitor()
-        select_monitor(self.backdrop, mon_name)
-        select_monitor(self.window, mon_name)
+        if self._bind_monitor(get_active_monitor(), unmap_if_changed=was_visible):
+            was_visible = False
         self._clear_card()
         builder()
         if not was_visible:
